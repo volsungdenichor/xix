@@ -140,6 +140,36 @@ This initial implementation rasterizes text and creates a temporary texture
 for each draw; it does not cache glyphs or text, wrap lines, or expose font styles.
 Install SDL_ttf with HarfBuzz support if you need complex-script shaping.
 
+### Sprite animation
+
+`sprite_animation_t` is a renderer-independent animation state for sheets with
+eight direction rows in the order **S, SW, W, NW, N, NE, E, SE**. Frames run
+left-to-right within each row. Create it with the sprite dimensions, number of
+frames per row, and configurable frames per second:
+
+```cpp
+auto animation = esdeel::sprite_animation_t::create({ 48, 48 }, 4, 10.0);
+// In update, propagate/handle errors from:
+animation->advance(tick.elapsed);
+animation->set_direction(esdeel::sprite_direction_t::northeast);
+// In view:
+scene.push_back(esdeel::draw_texture(
+    assets.sprites, animation->source_rectangle(), { { 350, 100 }, { 48, 48 } }));
+```
+
+Keep animation state in the model and the sheet texture in assets. Playback
+loops and accumulates fractional tick time, including ticks spanning multiple
+frames or cycles. Changing direction preserves playback phase. Frame rate,
+dimensions, frame count, direction, and elapsed time are validated; errors leave
+the existing state unchanged. `sheet_extent()` gives the expected texture size.
+
+The counter example loads `/home/krzysiek/Anim.bmp` (192x384, four frames per row).
+Arrow keys select directions; holding two perpendicular arrows selects a diagonal.
+Opposite keys cancel on their axis, and releasing all keys retains the last facing.
+The sprite animates continuously in place; the original counter controls remain.
+Pass FPS as an optional argument, e.g. `esdeel_counter 12` (default: 10 FPS).
+The example also needs its existing Lenna image and DejaVu font files.
+
 The context borrows the runtime's renderer and is neither copyable nor movable.
 Use it only during an operation; do not retain a pointer or reference to it.
 Capture model data by value and keep operations drawing-only so constructing

@@ -16,3 +16,7 @@ set_tests_properties(esdeel.program PROPERTIES
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software"
     TIMEOUT 10
 )
+
+add_executable(esdeel_sprite_tests sprite_animation_test.cpp)
+target_link_libraries(esdeel_sprite_tests PRIVATE esdeel::esdeel)
+add_test(NAME esdeel.sprite-animation COMMAND esdeel_sprite_tests)
