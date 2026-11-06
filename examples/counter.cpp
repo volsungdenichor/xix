@@ -1,0 +1,90 @@
+#include <algorithm>
+#include <esdeel/esdeel.hpp>
+#include <iostream>
+#include <optional>
+#include <variant>
+
+namespace
+{
+
+struct model_t
+{
+    int count{};
+};
+
+struct increment_t
+{
+};
+struct decrement_t
+{
+};
+struct quit_t
+{
+};
+
+using message_t = std::variant<increment_t, decrement_t, quit_t>;
+
+auto to_message(const esdeel::event_t& input) -> std::optional<message_t>
+{
+    if (const auto* key = std::get_if<esdeel::key_changed_t>(&input); key && key->pressed)
+    {
+        switch (key->keycode)
+        {
+            case ' ': return increment_t{};
+            case '\b': return decrement_t{};
+            case '\x1b': return quit_t{};
+            default: break;
+        }
+    }
+    return std::nullopt;
+}
+
+struct update_t
+{
+    model_t current;
+
+    auto operator()(const increment_t&) const -> esdeel::transition_t<model_t>
+    {
+        return { { .count = std::min(current.count + 1, 20) } };
+    }
+
+    auto operator()(const decrement_t&) const -> esdeel::transition_t<model_t>
+    {
+        return { { .count = std::max(current.count - 1, 0) } };
+    }
+
+    auto operator()(const quit_t&) const -> esdeel::transition_t<model_t> { return { current, true }; }
+};
+
+auto update(model_t current, const message_t& input) -> esdeel::transition_t<model_t>
+{
+    return std::visit(update_t{ std::move(current) }, input);
+}
+
+auto view(const model_t& current) -> esdeel::scene_t
+{
+    esdeel::scene_t scene{ esdeel::clear(esdeel::color_t{ 24, 28, 36 }) };
+    for (int i = 0; i < current.count; ++i)
+    {
+        scene.push_back(
+            esdeel::fill_rectangle(
+                { { 20.0F + static_cast<float>(i % 10) * 75.0F, 220.0F + i / 10.F * 75.0F }, { 60.0F, 60.0F } },
+                esdeel::color_t{ 80, 180, 240 }));
+    }
+    return scene;
+}
+
+}  // namespace
+
+int main()
+{
+    auto app = esdeel::program_t<model_t, message_t>{
+        .initial_model = {}, .to_message = to_message, .update = update, .view = view
+    };
+    const auto result = esdeel::run(std::move(app), { .title = "esdeel counter: Space + / Backspace - / Escape quit" });
+    if (!result)
+    {
+        std::cerr << result.error().operation << ": " << result.error().message << '\n';
+        return 1;
+    }
+}

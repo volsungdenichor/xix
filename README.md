@@ -1,0 +1,151 @@
+# esdeel
+
+A small C++23 library for Elm-like SDL 3.4 applications. This is a starter
+architecture, not a complete Elm runtime.
+
+## Model / message / update / view
+
+- `Model` is application-owned state; `Message` is an application-owned type
+  (for example, an enum or `std::variant`).
+- `to_message(event)` maps input to an optional message.
+- `update(const Model&, const Message&)` returns a new `transition<Model>`,
+  optionally requesting termination.
+- `view(const Model&)` returns a `scene_t` containing ordered drawing operations.
+- `run(program, window_options)` owns the SDL window, renderer, event loop,
+  and resource cleanup. It returns `std::expected<void, esdeel::error>`.
+
+Keep update and view pure: SDL side effects belong to the runtime. Public
+headers do not require SDL headers. See [the counter example](examples/counter.cpp)
+for a complete program using `<esdeel/esdeel.hpp>`.
+
+The initial rendering vocabulary is clearing, alpha-blended filled rectangles,
+and lines. Input covers quit requests, keyboard changes, pointer movement,
+window resizing, and a steady-clock tick per frame. Keycodes use SDL3's numeric
+values; ordinary character keys use their character values. Unmapped SDL events
+are ignored. Quit/window-close requests are delivered to `to_message` and then
+always terminate the loop. Callback exceptions propagate while RAII cleans up.
+
+Call `run` on the main thread, with only one esdeel runtime active at a time.
+esdeel balances its SDL video initialization reference without globally calling
+`SDL_Quit`, so existing SDL initialization remains intact. The default minimum
+frame interval is 16 ms (roughly a 60 Hz cap); ticks report actual elapsed time.
+There is no command/effect system, subscription API, text, or texture support yet.
+
+## Drawing
+
+`scene_t::operations` is an ordered list of
+`std::function<std::expected<void, error_t>(drawing_context_t&)>` callables.
+The runtime executes them in order and presents only after all succeed.
+There is no separate background field or automatic clearing: begin each frame
+with `clear(color)` unless every pixel will be overwritten. SDL does not
+guarantee preservation of the previous frame's backbuffer after presentation.
+
+```cpp
+esdeel::scene_t view(const model_t& model)
+{
+    return { .operations = {
+        esdeel::clear({ 24, 28, 36 }),
+        esdeel::fill_rectangle({
+            { model.x, model.y }, { 60, 60 }, { 80, 180, 240 }
+        }),
+        esdeel::outline_rectangle({ { 10, 10 }, { 80, 40 } }, { 255, 255, 255 }),
+        esdeel::draw_point({ 50, 50 }, { 255, 100, 100 }),
+        esdeel::draw_line({ 0, 0 }, { 100, 100 }, { 255, 255, 255 })
+    } };
+}
+```
+
+The factories capture their arguments by value. Custom operations can compose
+the context's drawing methods without
+modifying the runtime:
+
+```cpp
+esdeel::drawing_operation_t marker(esdeel::point_t<float> position)
+{
+    return [position](esdeel::drawing_context_t& context)
+        -> std::expected<void, esdeel::error_t>
+    {
+        return context.fill_rectangle({ position, { 8, 8 }, { 255, 100, 100 } });
+    };
+}
+```
+
+The context borrows the runtime's renderer and is neither copyable nor movable.
+Use it only during an operation; do not retain a pointer or reference to it.
+Capture model data by value and keep operations drawing-only so constructing
+a scene remains pure. `std::function` requires copyable captures.
+
+Empty callables are rejected before executing any operations. Geometry is
+validated when each drawing method is called, so earlier drawing may already
+have occurred when a later operation fails; the failed frame is not presented.
+Custom operations must propagate drawing errors. Exceptions propagate while
+RAII releases SDL resources. Adding new backend capabilities still requires
+extending the context, but composing existing ones does not.
+
+## Build
+
+Requires CMake 3.25+, a compiler and standard library supporting C++23
+`std::expected` (e.g. GCC 13+), and SDL 3.4.x or a later SDL3 release.
+
+With SDL3 installed and discoverable through `CMAKE_PREFIX_PATH`:
+
+```sh
+cmake --preset dev
+cmake --build --preset dev -j
+ctest --preset dev
+```
+
+Alternatively, explicitly download the SHA-256-verified SDL 3.4.0 release archive
+(requires network access and SDL's platform development dependencies):
+
+```sh
+cmake --preset dev-fetch
+cmake --build --preset dev-fetch -j
+ctest --preset dev-fetch
+./build/dev-fetch/examples/esdeel_counter
+```
+
+Space adds a square, Backspace removes one, and Escape exits.
+Tests use SDL's dummy video driver and software renderer; no display is needed.
+Building SDL on Linux still normally requires X11 or Wayland development
+libraries; see [SDL's dependency list](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies).
+For headless-only validation without those libraries, configure with
+`cmake --preset dev-fetch -DSDL_UNIX_CONSOLE_BUILD=ON`. That SDL build is not
+suitable for the interactive desktop example.
+
+## Consume
+
+As a subdirectory:
+
+```cmake
+add_subdirectory(path/to/esdeel)
+target_link_libraries(my_app PRIVATE esdeel::esdeel)
+```
+
+Or install and use the exported package:
+
+```sh
+cmake --install build/dev --prefix "$PWD/install"
+```
+
+```cmake
+find_package(esdeel 0.1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE esdeel::esdeel)
+```
+
+The installed package also requires a discoverable SDL3 CMake package.
+When downloading SDL, installation of its development artifacts defaults on.
+If you disable `SDL_INSTALL`, provide a separate installed SDL3 package for
+downstream consumers.
+`ESDEEL_BUILD_EXAMPLES` defaults on only for standalone builds. Tests use CTest's
+`BUILD_TESTING` option and are added only for standalone builds.
+
+## Layout
+
+```text
+cmake/           Installed package configuration
+include/esdeel/  Public API and internal runtime declarations
+src/            SDL implementation
+examples/       Counter application
+tests/          Pure-function and headless runtime checks
+```
