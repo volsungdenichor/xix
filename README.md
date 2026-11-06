@@ -8,18 +8,25 @@ architecture, not a complete Elm runtime.
 - `Model` is application-owned state; `Message` is an application-owned type
   (for example, an enum or `std::variant`).
 - `to_message(event)` maps input to an optional message.
-- `update(const Model&, const Message&)` returns a new `transition<Model>`,
+- `update(Model, const Message&)` returns a new `transition<Model>`,
   optionally requesting termination.
-- `view(const Model&)` returns a `scene_t` containing ordered drawing operations.
+- `view(const Model&, const Assets&)` returns a `scene_t` containing ordered drawing operations.
 - `run(program, window_options)` owns the SDL window, renderer, event loop,
-  and resource cleanup. It returns `std::expected<void, esdeel::error>`.
+  and resource cleanup. It returns `std::expected<void, esdeel::error_t>`.
 
 Keep update and view pure: SDL side effects belong to the runtime. Public
 headers do not require SDL headers. See [the counter example](examples/counter.cpp)
 for a complete program using `<esdeel/esdeel.hpp>`.
 
-The initial rendering vocabulary is clearing, alpha-blended filled rectangles,
-and lines. Input covers quit requests, keyboard changes, pointer movement,
+`Assets` is a third `program_t` template parameter, defaulting to
+`std::monostate`. A `load_assets(asset_loader_t&)` callback can load assets
+once, after the renderer is created and before the first frame. Its errors are
+returned from `run()` for the application to handle. If no callback is provided,
+`Assets` must be default-constructible. Assets are passed separately to `view`
+and are destroyed by the application before its runtime.
+
+The initial rendering vocabulary is clearing, rectangles, points, lines, and
+textures. Input covers quit requests, keyboard changes, pointer movement,
 window resizing, and a steady-clock tick per frame. Keycodes use SDL3's numeric
 values; ordinary character keys use their character values. Unmapped SDL events
 are ignored. Quit/window-close requests are delivered to `to_message` and then
@@ -29,7 +36,7 @@ Call `run` on the main thread, with only one esdeel runtime active at a time.
 esdeel balances its SDL video initialization reference without globally calling
 `SDL_Quit`, so existing SDL initialization remains intact. The default minimum
 frame interval is 16 ms (roughly a 60 Hz cap); ticks report actual elapsed time.
-There is no command/effect system, subscription API, text, or texture support yet.
+There is no command/effect system, subscription API, or text support yet.
 
 ## Drawing
 
@@ -41,7 +48,7 @@ with `clear(color)` unless every pixel will be overwritten. SDL does not
 guarantee preservation of the previous frame's backbuffer after presentation.
 
 ```cpp
-esdeel::scene_t view(const model_t& model)
+esdeel::scene_t view(const model_t& model, const std::monostate&)
 {
     return { .operations = {
         esdeel::clear({ 24, 28, 36 }),
@@ -69,6 +76,15 @@ esdeel::drawing_operation_t marker(esdeel::point_t<float> position)
     };
 }
 ```
+
+`asset_loader_t::load_texture(path)` returns an opaque, copyable `texture_t`.
+`texture.size()` returns its pixel dimensions as an expected `extent_t<float>`.
+Draw the full texture with `draw_texture(texture, destination)`, or crop a
+source region in pixel coordinates with
+`draw_texture(texture, source, destination)`. Source regions must be within
+the texture bounds. SDL types stay private to the implementation. SDL 3.4's
+built-in loader accepts BMP and PNG images; other formats require an
+image-loading library outside esdeel.
 
 The context borrows the runtime's renderer and is neither copyable nor movable.
 Use it only during an operation; do not retain a pointer or reference to it.

@@ -6,28 +6,33 @@
 #include <functional>
 #include <optional>
 #include <thread>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace esdeel
 {
 
-template <class Model, class Message>
+template <class Model, class Message, class Assets = std::monostate>
 struct program_t
 {
     using model_type = Model;
     using message_type = Message;
+    using assets_type = Assets;
     using to_message_t = std::function<std::optional<message_type>(const event_t&)>;
     using update_t = std::function<transition_t<model_type>(model_type, const message_type&)>;
-    using view_t = std::function<scene_t(const model_type&)>;
+    using view_t = std::function<scene_t(const model_type&, const assets_type&)>;
+    using load_assets_t = std::function<std::expected<assets_type, error_t>(asset_loader_t&)>;
 
     model_type initial_model;
     to_message_t to_message;
     update_t update;
     view_t view;
+    load_assets_t load_assets;
 };
 
-template <class Model, class Message>
-auto run(program_t<Model, Message> app, const window_options_t& options = {}) -> std::expected<void, error_t>
+template <class Model, class Message, class Assets>
+auto run(program_t<Model, Message, Assets> app, const window_options_t& options = {}) -> std::expected<void, error_t>
 {
     if (!app.to_message || !app.update || !app.view)
     {
@@ -38,6 +43,26 @@ auto run(program_t<Model, Message> app, const window_options_t& options = {}) ->
     if (!backend)
     {
         return std::unexpected(backend.error());
+    }
+
+    auto loader = backend->make_asset_loader();
+    std::optional<Assets> assets;
+    if (app.load_assets)
+    {
+        auto loaded_assets = app.load_assets(loader);
+        if (!loaded_assets)
+        {
+            return std::unexpected(loaded_assets.error());
+        }
+        assets.emplace(std::move(*loaded_assets));
+    }
+    else if constexpr (std::is_default_constructible_v<Assets>)
+    {
+        assets.emplace();
+    }
+    else
+    {
+        return std::unexpected(error_t{ "run", "A load_assets callback is required for non-default-constructible assets" });
     }
 
     auto model = std::move(app.initial_model);
@@ -72,7 +97,7 @@ auto run(program_t<Model, Message> app, const window_options_t& options = {}) ->
         }
         previous = start;
 
-        if (auto result = backend->render(app.view(model)); !result)
+        if (auto result = backend->render(app.view(model, *assets)); !result)
         {
             return std::unexpected(result.error());
         }

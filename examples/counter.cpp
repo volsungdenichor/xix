@@ -12,6 +12,12 @@ struct model_t
     int count{};
 };
 
+struct assets_t
+{
+    esdeel::texture_t lenna;
+    esdeel::extent_t<float> lenna_size;
+};
+
 struct increment_t
 {
 };
@@ -61,9 +67,28 @@ auto update(model_t current, const message_t& input) -> esdeel::transition_t<mod
     return std::visit(update_t{ std::move(current) }, input);
 }
 
-auto view(const model_t& current) -> esdeel::scene_t
+auto load_assets(esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
+{
+    auto texture = loader.load_texture("/home/krzysiek/lenna.bmp");
+    if (!texture)
+    {
+        return std::unexpected(texture.error());
+    }
+
+    auto size = texture->extent();
+    if (!size)
+    {
+        return std::unexpected(size.error());
+    }
+    return assets_t{ std::move(*texture), *size };
+}
+
+auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
 {
     esdeel::scene_t scene{ esdeel::clear(esdeel::color_t{ 24, 28, 36 }) };
+    const auto scale = std::min(160.0F / assets.lenna_size.width, 160.0F / assets.lenna_size.height);
+    const esdeel::extent_t<float> display_size{ assets.lenna_size.width * scale, assets.lenna_size.height * scale };
+    scene.push_back(esdeel::draw_texture(assets.lenna, { { -40, 20 }, display_size }));
     for (int i = 0; i < current.count; ++i)
     {
         scene.push_back(
@@ -78,8 +103,8 @@ auto view(const model_t& current) -> esdeel::scene_t
 
 int main()
 {
-    auto app = esdeel::program_t<model_t, message_t>{
-        .initial_model = {}, .to_message = to_message, .update = update, .view = view
+    auto app = esdeel::program_t<model_t, message_t, assets_t>{
+        .initial_model = {}, .to_message = to_message, .update = update, .view = view, .load_assets = load_assets
     };
     const auto result = esdeel::run(std::move(app), { .title = "esdeel counter: Space + / Backspace - / Escape quit" });
     if (!result)

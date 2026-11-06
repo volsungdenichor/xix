@@ -1,9 +1,11 @@
 #pragma once
 
+#include <esdeel/texture.hpp>
 #include <esdeel/types.hpp>
 #include <expected>
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace esdeel::detail
 {
@@ -15,15 +17,20 @@ public:
 
     runtime_t(runtime_t&&) noexcept;
     runtime_t& operator=(runtime_t&&) noexcept;
+    runtime_t(const runtime_t&) = delete;
+    runtime_t& operator=(const runtime_t&) = delete;
     ~runtime_t();
 
+    auto make_asset_loader() -> asset_loader_t;
     auto poll_event() -> std::optional<event_t>;
     auto render(const scene_t& frame) -> std::expected<void, error_t>;
 
 private:
+    friend class esdeel::asset_loader_t;
     struct implementation_t;
-    explicit runtime_t(std::unique_ptr<implementation_t> impl);
-    std::unique_ptr<implementation_t> impl_;
+    explicit runtime_t(std::shared_ptr<implementation_t> impl);
+    auto load_texture(const std::string& path) -> std::expected<texture_t, error_t>;
+    std::shared_ptr<implementation_t> impl_;
 };
 
 }  // namespace esdeel::detail

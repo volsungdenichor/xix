@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 
 #include <esdeel/esdeel.hpp>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -38,7 +39,7 @@ esdeel::transition_t<model_t> update(model_t model, const message_t& input)
     return { model + 1, input == message_t::quit || model >= 2 };
 }
 
-esdeel::scene_t view(model_t model)
+esdeel::scene_t view(model_t model, const std::monostate&)
 {
     return { { esdeel::clear({ 10, 20, 30 }),
                esdeel::fill_rectangle({ { static_cast<float>(model), 0 }, { 16, 16 } }, { 255, 0, 0, 128 }) } };
@@ -56,7 +57,8 @@ esdeel::program_t<model_t, message_t> make_program()
                  return std::nullopt;
              },
              update,
-             view };
+             view,
+             {} };
 }
 
 bool compare(const esdeel::color_t& lhs, const esdeel::color_t& rhs)
@@ -209,6 +211,133 @@ void test_drawing()
     check(backend->render({}).has_value(), "an empty scene is valid");
 }
 
+void test_texture_loading()
+{
+    struct assets_t
+    {
+        esdeel::texture_t texture;
+    };
+
+    const auto path = std::filesystem::temp_directory_path() / "esdeel-test-texture.bmp";
+    const auto path_string = path.string();
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image{ SDL_CreateSurface(4, 2, SDL_PIXELFORMAT_RGBA32),
+                                                                       SDL_DestroySurface };
+    check(static_cast<bool>(image), "test texture surface is created");
+    if (!image)
+    {
+        return;
+    }
+    check(
+        SDL_FillSurfaceRect(image.get(), nullptr, SDL_MapSurfaceRGBA(image.get(), 255, 0, 0, 255)),
+        "test texture surface background is filled");
+    const SDL_Rect green_region{ 0, 0, 2, 2 };
+    check(
+        SDL_FillSurfaceRect(image.get(), &green_region, SDL_MapSurfaceRGBA(image.get(), 0, 255, 0, 255)),
+        "test texture crop region is filled");
+    check(SDL_SaveBMP(image.get(), path_string.c_str()), "test texture image is saved");
+
+    int load_count = 0;
+    int render_count = 0;
+    auto app = esdeel::program_t<model_t, message_t, assets_t>{
+        .initial_model = 0,
+        .to_message = [](const esdeel::event_t& input) -> std::optional<message_t>
+        {
+            if (std::holds_alternative<esdeel::tick_t>(input))
+            {
+                return message_t::advance;
+            }
+            return std::nullopt;
+        },
+        .update = update,
+        .view =
+            [&](const model_t&, const assets_t& assets)
+        {
+            ++render_count;
+            return esdeel::scene_t{
+                { esdeel::clear({}),
+                  esdeel::draw_texture(assets.texture, { { 2, 0 }, { 2, 2 } }, { { 0, 0 }, { 2, 2 } }),
+                  [](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+                  {
+                      int count = 0;
+                      auto windows = SDL_GetWindows(&count);
+                      auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+                      SDL_free(windows);
+                      if (!renderer)
+                      {
+                          return std::unexpected(esdeel::error_t{ "inspect texture", SDL_GetError() });
+                      }
+                      std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+                          SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface
+                      };
+                      if (!pixels)
+                      {
+                          return std::unexpected(esdeel::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
+                      }
+                      const auto pixel = read_pixel(pixels.get(), { 0, 0 });
+                      if (!pixel)
+                      {
+                          return std::unexpected(esdeel::error_t{ "SDL_ReadSurfacePixel", SDL_GetError() });
+                      }
+                      check(compare(*pixel, { 255, 0, 0 }), "selected texture region is drawn to the destination");
+                      SDL_Event quit{};
+                      quit.type = SDL_EVENT_QUIT;
+                      if (!SDL_PushEvent(&quit))
+                      {
+                          return std::unexpected(esdeel::error_t{ "SDL_PushEvent", SDL_GetError() });
+                      }
+                      return {};
+                  } }
+            };
+        },
+        .load_assets = [&](esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
+        {
+            ++load_count;
+            auto texture = loader.load_texture(path_string);
+            if (!texture)
+            {
+                return std::unexpected(texture.error());
+            }
+            const auto size = texture->extent();
+            if (!size)
+            {
+                return std::unexpected(size.error());
+            }
+            check(size->width == 4 && size->height == 2, "texture size reports its pixel dimensions");
+            return assets_t{ std::move(*texture) };
+        }
+    };
+
+    const auto result = esdeel::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    check(result.has_value(), "texture asset program runs successfully");
+    check(load_count == 1 && render_count == 1, "assets load once before the view is rendered");
+    check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "texture assets are released before the renderer");
+
+    auto failed_load = esdeel::program_t<model_t, message_t, assets_t>{
+        .initial_model = 0,
+        .to_message = [](const esdeel::event_t&) -> std::optional<message_t> { return std::nullopt; },
+        .update = update,
+        .view = [](const model_t&, const assets_t&) { return esdeel::scene_t{}; },
+        .load_assets = [](esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
+        {
+            auto texture = loader.load_texture("/path/that/does/not/exist.bmp");
+            if (!texture)
+            {
+                return std::unexpected(texture.error());
+            }
+            return assets_t{ std::move(*texture) };
+        }
+    };
+    const auto load_error = esdeel::run(std::move(failed_load));
+    check(
+        !load_error && load_error.error().operation == "SDL_LoadSurface",
+        "asset loading errors are returned to the application caller");
+    check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "texture loading failures release the renderer");
+
+    std::error_code remove_error;
+    std::filesystem::remove(path, remove_error);
+    check(!remove_error, "temporary texture file is removed");
+}
+
 }  // namespace
 
 int main()
@@ -216,10 +345,11 @@ int main()
     const auto initial = model_t{ 0 };
     const auto next = update(initial, message_t::advance);
     check(initial == 0 && next.model == 1 && !next.quit, "update produces a new model");
-    check(view(2).size() == 2, "view produces a scene of drawing operations");
+    check(view(2, {}).size() == 2, "view produces a scene of drawing operations");
 
     test_drawing();
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "drawing tests release SDL resources");
+    test_texture_loading();
 
     auto missing = make_program();
     missing.update = {};
@@ -235,10 +365,10 @@ int main()
 
     int renders = 0;
     auto app = make_program();
-    app.view = [&](const int& model)
+    app.view = [&](const int& model, const std::monostate&)
     {
         ++renders;
-        return view(model);
+        return view(model, {});
     };
     const auto result = esdeel::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
     if (!result)
@@ -265,7 +395,7 @@ int main()
         }
         return std::nullopt;
     };
-    events.view = [&](model_t model)
+    events.view = [&](model_t model, const std::monostate&)
     {
         ++event_renders;
         SDL_Event key{};
@@ -276,7 +406,7 @@ int main()
         SDL_Event quit{};
         quit.type = SDL_EVENT_QUIT;
         check(SDL_PushEvent(&quit), "quit event is queued");
-        return view(model);
+        return view(model, {});
     };
     const auto event_result = esdeel::run(std::move(events), { .frame_interval = std::chrono::milliseconds{ 0 } });
     check(
@@ -284,7 +414,7 @@ int main()
         "SDL input is normalized and unmapped quit still terminates");
 
     auto invalid_scene = make_program();
-    invalid_scene.view = [](model_t)
+    invalid_scene.view = [](model_t, const std::monostate&)
     {
         return esdeel::scene_t{
             { esdeel::clear({}), esdeel::fill_rectangle({ { 0, 0 }, { std::numeric_limits<float>::quiet_NaN(), 1 } }, {}) }
@@ -297,7 +427,7 @@ int main()
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "error paths release SDL resources");
 
     auto throwing = make_program();
-    throwing.view = [](model_t)
+    throwing.view = [](model_t, const std::monostate&)
     {
         return esdeel::scene_t{ { [](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
                                   { throw std::runtime_error("drawing exception"); } } };
