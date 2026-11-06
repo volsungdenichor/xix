@@ -69,14 +69,16 @@ auto update(model_t current, const message_t& input) -> esdeel::transition_t<mod
     return std::visit(update_t{ std::move(current) }, input);
 }
 
-auto load_assets(esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
+auto create_assets(
+    esdeel::asset_loader_t& loader, const esdeel::image_source_t& image, const esdeel::font_source_t& font_source)
+    -> std::expected<assets_t, esdeel::error_t>
 {
-    auto texture = loader.load_texture("/home/krzysiek/lenna.bmp");
+    auto texture = loader.create_texture(image);
     if (!texture)
     {
         return std::unexpected(texture.error());
     }
-    auto font = loader.load_font("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 12.F);
+    auto font = loader.create_font(font_source, 12.F);
     if (!font)
     {
         return std::unexpected(font.error());
@@ -108,8 +110,25 @@ auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
 
 int main()
 {
+    auto image = esdeel::image_source_t::load("/home/krzysiek/lenna.bmp");
+    if (!image)
+    {
+        std::cerr << image.error().operation << ": " << image.error().message << '\n';
+        return 1;
+    }
+    auto font = esdeel::font_source_t::load("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
+    if (!font)
+    {
+        std::cerr << font.error().operation << ": " << font.error().message << '\n';
+        return 1;
+    }
     auto app = esdeel::program_t<model_t, message_t, assets_t>{
-        .initial_model = {}, .to_message = to_message, .update = update, .view = view, .load_assets = load_assets
+        .initial_model = {},
+        .to_message = to_message,
+        .update = update,
+        .view = view,
+        .load_assets = [image = std::move(*image), font = std::move(*font)](esdeel::asset_loader_t& loader)
+        { return create_assets(loader, image, font); }
     };
     const auto result = esdeel::run(std::move(app), { .title = "esdeel counter: Space + / Backspace - / Escape quit" });
     if (!result)

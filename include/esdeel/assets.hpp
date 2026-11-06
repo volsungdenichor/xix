@@ -16,6 +16,30 @@ class runtime_t;
 
 class drawing_context_t;
 
+class image_source_t
+{
+public:
+    static auto load(const std::string& path) -> std::expected<image_source_t, error_t>;
+
+private:
+    friend class detail::runtime_t;
+    struct implementation_t;
+    explicit image_source_t(std::shared_ptr<implementation_t> impl) : impl_(std::move(impl)) { }
+    std::shared_ptr<implementation_t> impl_;
+};
+
+class font_source_t
+{
+public:
+    static auto load(const std::string& path) -> std::expected<font_source_t, error_t>;
+
+private:
+    friend class detail::runtime_t;
+    struct implementation_t;
+    explicit font_source_t(std::shared_ptr<implementation_t> impl) : impl_(std::move(impl)) { }
+    std::shared_ptr<implementation_t> impl_;
+};
+
 class texture_t
 {
 public:
@@ -58,8 +82,8 @@ public:
     asset_loader_t(asset_loader_t&&) = delete;
     asset_loader_t& operator=(asset_loader_t&&) = delete;
 
-    auto load_texture(const std::string& path) const -> std::expected<texture_t, error_t>;
-    auto load_font(const std::string& path, float point_size) const -> std::expected<font_t, error_t>;
+    auto create_texture(const image_source_t& source) const -> std::expected<texture_t, error_t>;
+    auto create_font(const font_source_t& source, float point_size) const -> std::expected<font_t, error_t>;
 
 private:
     friend class detail::runtime_t;

@@ -77,7 +77,29 @@ esdeel::drawing_operation_t marker(esdeel::point_t<float> position)
 }
 ```
 
-`asset_loader_t::load_texture(path)` returns an opaque, copyable `texture_t`.
+### Two-phase assets
+
+Load source objects before constructing the program, without creating a window
+or initializing SDL_ttf:
+
+```cpp
+auto image = esdeel::image_source_t::load("assets/image.png");
+auto font = esdeel::font_source_t::load("assets/font.ttf");
+// Handle each source-loading error before capturing the successful sources.
+```
+
+`image_source_t` owns decoded image pixels; `font_source_t` owns font-file bytes.
+Both are opaque, copyable objects, independent of any renderer. In the program's
+`load_assets` callback, materialize resources with
+`loader.create_texture(image_source)` and
+`loader.create_font(font_source, point_size)`. These calls return `std::expected`
+and do not reread the files. A source can be reused for multiple resources or
+multiple runs; one font source can produce fonts at different point sizes.
+Source loading and materialization failures can therefore be handled separately.
+The previous `load_texture(path)` and `load_font(path, size)` methods are replaced
+by this API.
+
+Materializing an image returns an opaque, copyable `texture_t`.
 `texture.extent()` returns its pixel dimensions directly as `extent_t<float>`.
 The texture must not be moved-from; this precondition is asserted in debug builds.
 Draw the full texture with `draw_texture(texture, destination)`, or crop a
@@ -89,8 +111,8 @@ image-loading library outside esdeel.
 
 ### Fonts and text
 
-Load a font once in `load_assets` with
-`loader.load_font("assets/font.ttf", 24.0F)`. The point size must be finite and
+Materialize a font once in `load_assets` with
+`loader.create_font(font_source, 24.0F)`. The point size must be finite and
 positive. The result is an expected, opaque, copyable `font_t`; store it in your
 asset type alongside textures. TrueType and OpenType support is provided by
 SDL_ttf and FreeType, without exposing either library's types publicly.
@@ -108,7 +130,9 @@ anti-aliasing and alpha blending. The factory captures the string and font by
 value; the same method is available on `drawing_context_t` for custom operations.
 Empty text is a no-op; invalid locations and moved-from font handles return
 errors. Loading and rendering errors propagate through `run()` unchanged.
-Font handles keep SDL_ttf initialized until the last copy is destroyed, and
+Font handles retain their source bytes and stream, so destroying the source
+object does not invalidate a materialized font. Font handles keep SDL_ttf
+initialized until the last copy is destroyed, and
 balance initialization without disrupting external SDL_ttf users. Load, draw,
 and release fonts on the main thread, like other SDL resources.
 

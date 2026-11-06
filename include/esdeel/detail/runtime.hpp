@@ -29,8 +29,8 @@ private:
     friend class esdeel::asset_loader_t;
     struct implementation_t;
     explicit runtime_t(std::shared_ptr<implementation_t> impl);
-    auto load_texture(const std::string& path) -> std::expected<texture_t, error_t>;
-    auto load_font(const std::string& path, float point_size) -> std::expected<font_t, error_t>;
+    auto create_texture(const image_source_t& source) -> std::expected<texture_t, error_t>;
+    auto create_font(const font_source_t& source, float point_size) -> std::expected<font_t, error_t>;
     std::shared_ptr<implementation_t> impl_;
 };
 

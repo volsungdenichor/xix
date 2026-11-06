@@ -237,6 +237,17 @@ void test_texture_loading()
         "test texture crop region is filled");
     check(SDL_SaveBMP(image.get(), path_string.c_str()), "test texture image is saved");
 
+    auto source = esdeel::image_source_t::load(path_string);
+    check(source.has_value(), "image source loads without a renderer");
+    if (!source)
+    {
+        return;
+    }
+    check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "image source loading does not initialize video");
+    const auto invalid_font_source = esdeel::font_source_t::load(path_string);
+    check(invalid_font_source.has_value(), "font source loading stores bytes without materializing a font");
+    check(std::filesystem::remove(path), "image file can be removed before texture creation");
+
     int load_count = 0;
     int render_count = 0;
     auto app = esdeel::program_t<model_t, message_t, assets_t>{
@@ -293,7 +304,7 @@ void test_texture_loading()
         .load_assets = [&](esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
         {
             ++load_count;
-            auto texture = loader.load_texture(path_string);
+            auto texture = loader.create_texture(*source);
             if (!texture)
             {
                 return std::unexpected(texture.error());
@@ -308,20 +319,43 @@ void test_texture_loading()
     check(result.has_value(), "texture asset program runs successfully");
     check(load_count == 1 && render_count == 1, "assets load once before the view is rendered");
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "texture assets are released before the renderer");
+    {
+        auto backend = esdeel::detail::runtime_t::create({});
+        check(backend.has_value(), "second renderer can materialize the same source");
+        if (backend)
+        {
+            auto loader = backend->make_asset_loader();
+            if (invalid_font_source)
+            {
+                const auto initial_ttf = TTF_WasInit();
+                const auto invalid_font = loader.create_font(*invalid_font_source, 20);
+                check(
+                    !invalid_font && invalid_font.error().operation == "TTF_OpenFontIO",
+                    "invalid font bytes fail during materialization rather than file loading");
+                check(TTF_WasInit() == initial_ttf, "failed font materialization releases SDL_ttf initialization");
+            }
+            const auto texture = loader.create_texture(*source);
+            check(texture.has_value(), "image source is reusable after its file is removed");
+            auto moved_source = std::move(*source);
+            const auto empty = loader.create_texture(*source);
+            check(!empty && empty.error().operation == "create texture", "moved-from image source is rejected");
+            check(loader.create_texture(moved_source).has_value(), "moved image source remains usable");
+        }
+    }
 
     auto failed_load = esdeel::program_t<model_t, message_t, assets_t>{
         .initial_model = 0,
         .to_message = [](const esdeel::event_t&) -> std::optional<message_t> { return std::nullopt; },
         .update = update,
         .view = [](const model_t&, const assets_t&) { return esdeel::scene_t{}; },
-        .load_assets = [](esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
+        .load_assets = [](esdeel::asset_loader_t&) -> std::expected<assets_t, esdeel::error_t>
         {
-            auto texture = loader.load_texture("/path/that/does/not/exist.bmp");
-            if (!texture)
+            auto image_source = esdeel::image_source_t::load("/path/that/does/not/exist.bmp");
+            if (!image_source)
             {
-                return std::unexpected(texture.error());
+                return std::unexpected(image_source.error());
             }
-            return assets_t{ std::move(*texture) };
+            return std::unexpected(esdeel::error_t{ "test", "Missing image unexpectedly loaded" });
         }
     };
     const auto load_error = esdeel::run(std::move(failed_load));
@@ -338,6 +372,13 @@ void test_texture_loading()
 void test_fonts()
 {
     const auto initial_ttf = TTF_WasInit();
+    auto source = esdeel::font_source_t::load(ESDEEL_TEST_FONT);
+    check(source.has_value(), "font source loads before SDL_ttf initialization");
+    if (!source)
+    {
+        return;
+    }
+    check(TTF_WasInit() == initial_ttf, "font source loading does not initialize SDL_ttf");
     std::optional<esdeel::font_t> retained_font;
     {
         auto backend = esdeel::detail::runtime_t::create({ .extent = { 128, 64 } });
@@ -350,20 +391,31 @@ void test_fonts()
         for (const auto point_size : { 0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(),
                                        std::numeric_limits<float>::infinity() })
         {
-            const auto invalid = loader.load_font(ESDEEL_TEST_FONT, point_size);
-            check(!invalid && invalid.error().operation == "load font", "invalid font sizes are rejected");
+            const auto invalid = loader.create_font(*source, point_size);
+            check(!invalid && invalid.error().operation == "create font", "invalid font sizes are rejected");
         }
-        const auto missing = loader.load_font("/path/that/does/not/exist.ttf", 20);
-        check(!missing && missing.error().operation == "TTF_OpenFont", "missing font returns the backend error");
+        const auto missing = esdeel::font_source_t::load("/path/that/does/not/exist.ttf");
+        check(!missing && missing.error().operation == "SDL_LoadFile", "missing font source returns the backend error");
         check(TTF_WasInit() == initial_ttf, "failed font loading balances SDL_ttf initialization");
 
-        auto loaded = loader.load_font(ESDEEL_TEST_FONT, 20);
+        auto independent_source = esdeel::font_source_t::load(ESDEEL_TEST_FONT);
+        check(independent_source.has_value(), "independent font source loads");
+        if (!independent_source)
+        {
+            return;
+        }
+        auto loaded = loader.create_font(*independent_source, 20);
         check(loaded.has_value(), "font loads successfully");
         if (!loaded)
         {
             return;
         }
         retained_font.emplace(std::move(*loaded));
+        independent_source = std::unexpected(esdeel::error_t{ "test", "Release source before drawing" });
+        {
+            auto larger = loader.create_font(*source, 32);
+            check(larger.has_value(), "one font source can materialize another point size");
+        }
         check(
             !backend->render({ esdeel::draw_text(*loaded, "text", { 0, 0 }, {}) }),
             "drawing with a moved-from font is rejected");
@@ -449,6 +501,22 @@ void test_fonts()
     retained_font.reset();
     check(TTF_WasInit() == initial_ttf, "last font handle releases its SDL_ttf reference");
 
+    {
+        auto backend = esdeel::detail::runtime_t::create({});
+        if (backend)
+        {
+            auto loader = backend->make_asset_loader();
+            auto moved_source = std::move(*source);
+            const auto empty = loader.create_font(*source, 20);
+            check(!empty && empty.error().operation == "create font", "moved-from font source is rejected");
+            *source = std::move(moved_source);
+        }
+        else
+        {
+            check(false, "font source validation runtime is created");
+        }
+    }
+
     int load_count{};
     int render_count{};
     auto base = make_program();
@@ -466,7 +534,7 @@ void test_fonts()
         .load_assets = [&](esdeel::asset_loader_t& loader)
         {
             ++load_count;
-            return loader.load_font(ESDEEL_TEST_FONT, 20);
+            return loader.create_font(*source, 20);
         }
     };
     check(TTF_Init(), "external SDL_ttf initialization succeeds");
@@ -493,9 +561,9 @@ void test_fonts()
         "callback exceptions propagate while font assets and application resources are released");
 
     auto failed = make_program();
-    failed.load_assets = [](esdeel::asset_loader_t& loader) -> std::expected<std::monostate, esdeel::error_t>
+    failed.load_assets = [](esdeel::asset_loader_t&) -> std::expected<std::monostate, esdeel::error_t>
     {
-        auto font = loader.load_font("/path/that/does/not/exist.ttf", 20);
+        auto font = esdeel::font_source_t::load("/path/that/does/not/exist.ttf");
         if (!font)
         {
             return std::unexpected(font.error());
@@ -504,7 +572,7 @@ void test_fonts()
     };
     const auto failure = esdeel::run(std::move(failed));
     check(
-        !failure && failure.error().operation == "TTF_OpenFont",
+        !failure && failure.error().operation == "SDL_LoadFile",
         "font loading failure propagates through run to application code");
     check(
         SDL_WasInit(SDL_INIT_VIDEO) == 0 && TTF_WasInit() == initial_ttf,

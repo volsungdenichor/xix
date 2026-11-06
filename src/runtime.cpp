@@ -60,6 +60,43 @@ struct drawing_context_t::implementation_t
     SDL_Renderer* renderer;
 };
 
+struct image_source_t::implementation_t
+{
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{ nullptr, SDL_DestroySurface };
+};
+
+struct font_source_t::implementation_t
+{
+    std::unique_ptr<void, decltype(&SDL_free)> bytes{ nullptr, SDL_free };
+    std::size_t size{};
+};
+
+auto image_source_t::load(const std::string& path) -> std::expected<image_source_t, error_t>
+{
+    auto state = std::make_shared<implementation_t>();
+    state->surface.reset(SDL_LoadSurface(path.c_str()));
+    if (!state->surface)
+    {
+        return std::unexpected(sdl_error("SDL_LoadSurface"));
+    }
+    return image_source_t{ std::move(state) };
+}
+
+auto font_source_t::load(const std::string& path) -> std::expected<font_source_t, error_t>
+{
+    auto state = std::make_shared<implementation_t>();
+    state->bytes.reset(SDL_LoadFile(path.c_str(), &state->size));
+    if (!state->bytes)
+    {
+        return std::unexpected(sdl_error("SDL_LoadFile"));
+    }
+    if (state->size == 0)
+    {
+        return std::unexpected(error_t{ "load font source", "Font file is empty" });
+    }
+    return font_source_t{ std::move(state) };
+}
+
 struct texture_t::implementation_t
 {
     SDL_Texture* texture{};
@@ -79,6 +116,8 @@ struct font_t::implementation_t
 {
     TTF_Font* font{};
     bool initialized{ false };
+    std::shared_ptr<void> source_lifetime;
+    std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> stream{ nullptr, SDL_CloseIO };
 
     ~implementation_t()
     {
@@ -300,16 +339,15 @@ auto runtime_t::make_asset_loader() -> asset_loader_t
     return asset_loader_t{ *this };
 }
 
-auto runtime_t::load_texture(const std::string& path) -> std::expected<texture_t, error_t>
+auto runtime_t::create_texture(const image_source_t& source) -> std::expected<texture_t, error_t>
 {
-    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{ SDL_LoadSurface(path.c_str()), SDL_DestroySurface };
-    if (!surface)
+    if (!source.impl_)
     {
-        return std::unexpected(sdl_error("SDL_LoadSurface"));
+        return std::unexpected(error_t{ "create texture", "Image source is empty" });
     }
 
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> native_texture{
-        SDL_CreateTextureFromSurface(impl_->renderer, surface.get()), SDL_DestroyTexture
+        SDL_CreateTextureFromSurface(impl_->renderer, source.impl_->surface.get()), SDL_DestroyTexture
     };
     if (!native_texture)
     {
@@ -329,11 +367,15 @@ auto runtime_t::load_texture(const std::string& path) -> std::expected<texture_t
     return texture_t{ std::move(texture) };
 }
 
-auto runtime_t::load_font(const std::string& path, float point_size) -> std::expected<font_t, error_t>
+auto runtime_t::create_font(const font_source_t& source, float point_size) -> std::expected<font_t, error_t>
 {
+    if (!source.impl_)
+    {
+        return std::unexpected(error_t{ "create font", "Font source is empty" });
+    }
     if (!is_valid(point_size) || point_size <= 0)
     {
-        return std::unexpected(error_t{ "load font", "Font point size must be finite and positive" });
+        return std::unexpected(error_t{ "create font", "Font point size must be finite and positive" });
     }
     auto state = std::make_shared<font_t::implementation_t>();
     if (!TTF_Init())
@@ -341,10 +383,16 @@ auto runtime_t::load_font(const std::string& path, float point_size) -> std::exp
         return std::unexpected(sdl_error("TTF_Init"));
     }
     state->initialized = true;
-    state->font = TTF_OpenFont(path.c_str(), point_size);
+    state->source_lifetime = source.impl_;
+    state->stream.reset(SDL_IOFromConstMem(source.impl_->bytes.get(), source.impl_->size));
+    if (!state->stream)
+    {
+        return std::unexpected(sdl_error("SDL_IOFromConstMem"));
+    }
+    state->font = TTF_OpenFontIO(state->stream.get(), false, point_size);
     if (!state->font)
     {
-        return std::unexpected(sdl_error("TTF_OpenFont"));
+        return std::unexpected(sdl_error("TTF_OpenFontIO"));
     }
     return font_t{ std::move(state) };
 }
@@ -429,14 +477,14 @@ auto runtime_t::render(const scene_t& scene) -> std::expected<void, error_t>
 
 }  // namespace detail
 
-auto asset_loader_t::load_texture(const std::string& path) const -> std::expected<texture_t, error_t>
+auto asset_loader_t::create_texture(const image_source_t& source) const -> std::expected<texture_t, error_t>
 {
-    return runtime_->load_texture(path);
+    return runtime_->create_texture(source);
 }
 
-auto asset_loader_t::load_font(const std::string& path, float point_size) const -> std::expected<font_t, error_t>
+auto asset_loader_t::create_font(const font_source_t& source, float point_size) const -> std::expected<font_t, error_t>
 {
-    return runtime_->load_font(path, point_size);
+    return runtime_->create_font(source, point_size);
 }
 
 auto texture_t::extent() const noexcept -> extent_t<float>
