@@ -4,6 +4,8 @@
 #include <optional>
 #include <variant>
 
+#include "esdeel/drawing_context.hpp"
+
 namespace
 {
 
@@ -15,7 +17,7 @@ struct model_t
 struct assets_t
 {
     esdeel::texture_t lenna;
-    esdeel::extent_t<float> lenna_size;
+    esdeel::font_t font;
 };
 
 struct increment_t
@@ -74,20 +76,20 @@ auto load_assets(esdeel::asset_loader_t& loader) -> std::expected<assets_t, esde
     {
         return std::unexpected(texture.error());
     }
-
-    auto size = texture->extent();
-    if (!size)
+    auto font = loader.load_font("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 12.F);
+    if (!font)
     {
-        return std::unexpected(size.error());
+        return std::unexpected(font.error());
     }
-    return assets_t{ std::move(*texture), *size };
+    return assets_t{ std::move(*texture), std::move(*font) };
 }
 
 auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
 {
+    const auto lenna_size = assets.lenna.extent();
+    const auto scale = std::min(160.0F / lenna_size.width, 160.0F / lenna_size.height);
+    const esdeel::extent_t<float> display_size{ lenna_size.width * scale, lenna_size.height * scale };
     esdeel::scene_t scene{ esdeel::clear(esdeel::color_t{ 24, 28, 36 }) };
-    const auto scale = std::min(160.0F / assets.lenna_size.width, 160.0F / assets.lenna_size.height);
-    const esdeel::extent_t<float> display_size{ assets.lenna_size.width * scale, assets.lenna_size.height * scale };
     scene.push_back(esdeel::draw_texture(assets.lenna, { { -40, 20 }, display_size }));
     for (int i = 0; i < current.count; ++i)
     {
@@ -96,6 +98,9 @@ auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
                 { { 20.0F + static_cast<float>(i % 10) * 75.0F, 220.0F + i / 10.F * 75.0F }, { 60.0F, 60.0F } },
                 esdeel::color_t{ 80, 180, 240 }));
     }
+    scene.push_back(
+        esdeel::draw_text(
+            assets.font, "Count: " + std::to_string(current.count), { 220.0F, 20.0F }, esdeel::color_t{ 255, 255, 63 }));
     return scene;
 }
 

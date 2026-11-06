@@ -25,8 +25,8 @@ returned from `run()` for the application to handle. If no callback is provided,
 `Assets` must be default-constructible. Assets are passed separately to `view`
 and are destroyed by the application before its runtime.
 
-The initial rendering vocabulary is clearing, rectangles, points, lines, and
-textures. Input covers quit requests, keyboard changes, pointer movement,
+The initial rendering vocabulary is clearing, rectangles, points, lines,
+textures, and text. Input covers quit requests, keyboard changes, pointer movement,
 window resizing, and a steady-clock tick per frame. Keycodes use SDL3's numeric
 values; ordinary character keys use their character values. Unmapped SDL events
 are ignored. Quit/window-close requests are delivered to `to_message` and then
@@ -36,7 +36,7 @@ Call `run` on the main thread, with only one esdeel runtime active at a time.
 esdeel balances its SDL video initialization reference without globally calling
 `SDL_Quit`, so existing SDL initialization remains intact. The default minimum
 frame interval is 16 ms (roughly a 60 Hz cap); ticks report actual elapsed time.
-There is no command/effect system, subscription API, or text support yet.
+There is no command/effect system or subscription API yet.
 
 ## Drawing
 
@@ -78,13 +78,43 @@ esdeel::drawing_operation_t marker(esdeel::point_t<float> position)
 ```
 
 `asset_loader_t::load_texture(path)` returns an opaque, copyable `texture_t`.
-`texture.size()` returns its pixel dimensions as an expected `extent_t<float>`.
+`texture.extent()` returns its pixel dimensions directly as `extent_t<float>`.
+The texture must not be moved-from; this precondition is asserted in debug builds.
 Draw the full texture with `draw_texture(texture, destination)`, or crop a
 source region in pixel coordinates with
 `draw_texture(texture, source, destination)`. Source regions must be within
 the texture bounds. SDL types stay private to the implementation. SDL 3.4's
 built-in loader accepts BMP and PNG images; other formats require an
 image-loading library outside esdeel.
+
+### Fonts and text
+
+Load a font once in `load_assets` with
+`loader.load_font("assets/font.ttf", 24.0F)`. The point size must be finite and
+positive. The result is an expected, opaque, copyable `font_t`; store it in your
+asset type alongside textures. TrueType and OpenType support is provided by
+SDL_ttf and FreeType, without exposing either library's types publicly.
+
+```cpp
+// In view(model, assets):
+scene.push_back(esdeel::draw_text(
+    assets.font, "Count: " + std::to_string(model.count),
+    { 20, 20 }, { 255, 255, 255 }));
+```
+
+`draw_text(font, text, location, color)` draws one UTF-8 line at its native font
+size, with `location` specifying the upper-left corner. It supports
+anti-aliasing and alpha blending. The factory captures the string and font by
+value; the same method is available on `drawing_context_t` for custom operations.
+Empty text is a no-op; invalid locations and moved-from font handles return
+errors. Loading and rendering errors propagate through `run()` unchanged.
+Font handles keep SDL_ttf initialized until the last copy is destroyed, and
+balance initialization without disrupting external SDL_ttf users. Load, draw,
+and release fonts on the main thread, like other SDL resources.
+
+This initial implementation rasterizes text and creates a temporary texture
+for each draw; it does not cache glyphs or text, wrap lines, or expose font styles.
+Install SDL_ttf with HarfBuzz support if you need complex-script shaping.
 
 The context borrows the runtime's renderer and is neither copyable nor movable.
 Use it only during an operation; do not retain a pointer or reference to it.
@@ -101,9 +131,9 @@ extending the context, but composing existing ones does not.
 ## Build
 
 Requires CMake 3.25+, a compiler and standard library supporting C++23
-`std::expected` (e.g. GCC 13+), and SDL 3.4.x or a later SDL3 release.
+`std::expected` (e.g. GCC 13+), SDL 3.4.x or a later SDL3 release, and SDL_ttf 3.2+.
 
-With SDL3 installed and discoverable through `CMAKE_PREFIX_PATH`:
+With SDL3 and SDL_ttf installed and discoverable through `CMAKE_PREFIX_PATH`:
 
 ```sh
 cmake --preset dev
@@ -111,8 +141,9 @@ cmake --build --preset dev -j
 ctest --preset dev
 ```
 
-Alternatively, explicitly download the SHA-256-verified SDL 3.4.0 release archive
-(requires network access and SDL's platform development dependencies):
+Alternatively, explicitly download SHA-256-verified SDL 3.4.0 and SDL_ttf 3.2.2
+release archives (requires network access, SDL's platform development dependencies,
+and FreeType development files, e.g. `libfreetype-dev` on Debian/Ubuntu):
 
 ```sh
 cmake --preset dev-fetch
@@ -122,7 +153,11 @@ ctest --preset dev-fetch
 ```
 
 Space adds a square, Backspace removes one, and Escape exits.
+`ESDEEL_FETCH_SDL_TTF` can also fetch SDL_ttf independently of SDL3. Fetched
+SDL_ttf uses installed FreeType and discovers optional HarfBuzz and plutosvg.
 Tests use SDL's dummy video driver and software renderer; no display is needed.
+Text tests discover DejaVu Sans or Arial; on other systems configure
+`-DESDEEL_TEST_FONT=/path/to/font.ttf` with an installed TrueType font.
 Building SDL on Linux still normally requires X11 or Wayland development
 libraries; see [SDL's dependency list](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies).
 For headless-only validation without those libraries, configure with

@@ -1,7 +1,8 @@
 #pragma once
 
-#include <esdeel/texture.hpp>
+#include <esdeel/assets.hpp>
 #include <esdeel/types.hpp>
+#include <string>
 #include <utility>
 
 namespace esdeel
@@ -25,9 +26,10 @@ public:
     auto outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t;
     auto draw_point(point_t<float> point, color_t color) -> result_t;
     auto draw_line(point_t<float> from, point_t<float> to, color_t color) -> result_t;
+    auto draw_text(const font_t& font, const std::string& text, point_t<float> location, color_t color) -> result_t;
     auto draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t;
-    auto draw_texture(
-        const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination) -> result_t;
+    auto draw_texture(const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination)
+        -> result_t;
 
 private:
     friend class detail::runtime_t;
@@ -61,14 +63,19 @@ inline auto draw_line(point_t<float> from, point_t<float> to, color_t color) -> 
     return [from, to, color](drawing_context_t& context) { return context.draw_line(from, to, color); };
 }
 
+inline auto draw_text(font_t font, std::string text, point_t<float> location, color_t color) -> drawing_operation_t
+{
+    return [font = std::move(font), text = std::move(text), location, color](drawing_context_t& context)
+    { return context.draw_text(font, text, location, color); };
+}
+
 inline auto draw_texture(texture_t texture, rectangle_t<float> destination) -> drawing_operation_t
 {
     return [texture = std::move(texture), destination](drawing_context_t& context)
     { return context.draw_texture(texture, destination); };
 }
 
-inline auto draw_texture(texture_t texture, rectangle_t<float> source, rectangle_t<float> destination)
-    -> drawing_operation_t
+inline auto draw_texture(texture_t texture, rectangle_t<float> source, rectangle_t<float> destination) -> drawing_operation_t
 {
     return [texture = std::move(texture), source, destination](drawing_context_t& context)
     { return context.draw_texture(texture, source, destination); };

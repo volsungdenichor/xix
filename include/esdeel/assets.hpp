@@ -24,13 +24,29 @@ public:
     texture_t(texture_t&&) noexcept = default;
     texture_t& operator=(texture_t&&) noexcept = default;
 
-    auto extent() const -> std::expected<extent_t<float>, error_t>;
+    auto extent() const noexcept -> extent_t<float>;
 
 private:
     friend class drawing_context_t;
     friend class detail::runtime_t;
     struct implementation_t;
     explicit texture_t(std::shared_ptr<implementation_t> impl) : impl_(std::move(impl)) { }
+    std::shared_ptr<implementation_t> impl_;
+};
+
+class font_t
+{
+public:
+    font_t(const font_t&) noexcept = default;
+    font_t& operator=(const font_t&) noexcept = default;
+    font_t(font_t&&) noexcept = default;
+    font_t& operator=(font_t&&) noexcept = default;
+
+private:
+    friend class drawing_context_t;
+    friend class detail::runtime_t;
+    struct implementation_t;
+    explicit font_t(std::shared_ptr<implementation_t> impl) : impl_(std::move(impl)) { }
     std::shared_ptr<implementation_t> impl_;
 };
 
@@ -43,6 +59,7 @@ public:
     asset_loader_t& operator=(asset_loader_t&&) = delete;
 
     auto load_texture(const std::string& path) const -> std::expected<texture_t, error_t>;
+    auto load_font(const std::string& path, float point_size) const -> std::expected<font_t, error_t>;
 
 private:
     friend class detail::runtime_t;

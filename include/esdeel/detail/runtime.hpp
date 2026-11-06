@@ -1,6 +1,6 @@
 #pragma once
 
-#include <esdeel/texture.hpp>
+#include <esdeel/assets.hpp>
 #include <esdeel/types.hpp>
 #include <expected>
 #include <memory>
@@ -30,6 +30,7 @@ private:
     struct implementation_t;
     explicit runtime_t(std::shared_ptr<implementation_t> impl);
     auto load_texture(const std::string& path) -> std::expected<texture_t, error_t>;
+    auto load_font(const std::string& path, float point_size) -> std::expected<font_t, error_t>;
     std::shared_ptr<implementation_t> impl_;
 };
 

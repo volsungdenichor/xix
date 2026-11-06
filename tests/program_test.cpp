@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 
 #include <esdeel/esdeel.hpp>
 #include <filesystem>
@@ -298,11 +299,7 @@ void test_texture_loading()
                 return std::unexpected(texture.error());
             }
             const auto size = texture->extent();
-            if (!size)
-            {
-                return std::unexpected(size.error());
-            }
-            check(size->width == 4 && size->height == 2, "texture size reports its pixel dimensions");
+            check(size.width == 4 && size.height == 2, "texture size reports its pixel dimensions");
             return assets_t{ std::move(*texture) };
         }
     };
@@ -338,6 +335,182 @@ void test_texture_loading()
     check(!remove_error, "temporary texture file is removed");
 }
 
+void test_fonts()
+{
+    const auto initial_ttf = TTF_WasInit();
+    std::optional<esdeel::font_t> retained_font;
+    {
+        auto backend = esdeel::detail::runtime_t::create({ .extent = { 128, 64 } });
+        check(backend.has_value(), "font test runtime is created");
+        if (!backend)
+        {
+            return;
+        }
+        auto loader = backend->make_asset_loader();
+        for (const auto point_size : { 0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(),
+                                       std::numeric_limits<float>::infinity() })
+        {
+            const auto invalid = loader.load_font(ESDEEL_TEST_FONT, point_size);
+            check(!invalid && invalid.error().operation == "load font", "invalid font sizes are rejected");
+        }
+        const auto missing = loader.load_font("/path/that/does/not/exist.ttf", 20);
+        check(!missing && missing.error().operation == "TTF_OpenFont", "missing font returns the backend error");
+        check(TTF_WasInit() == initial_ttf, "failed font loading balances SDL_ttf initialization");
+
+        auto loaded = loader.load_font(ESDEEL_TEST_FONT, 20);
+        check(loaded.has_value(), "font loads successfully");
+        if (!loaded)
+        {
+            return;
+        }
+        retained_font.emplace(std::move(*loaded));
+        check(
+            !backend->render({ esdeel::draw_text(*loaded, "text", { 0, 0 }, {}) }),
+            "drawing with a moved-from font is rejected");
+        check(
+            backend->render({ esdeel::draw_text(*retained_font, "", { 0, 0 }, {}) }).has_value(),
+            "empty text is a valid no-op");
+        for (const auto location : { esdeel::point_t<float>{ std::numeric_limits<float>::quiet_NaN(), 0 },
+                                     esdeel::point_t<float>{ 0, std::numeric_limits<float>::infinity() } })
+        {
+            const auto invalid = backend->render({ esdeel::draw_text(*retained_font, "text", location, {}) });
+            check(!invalid && invalid.error().operation == "draw text", "nonfinite text locations are rejected");
+        }
+
+        const std::string expected_text = "Hello \xc3\xa9";
+        std::string captured_text = expected_text;
+        auto operation = esdeel::draw_text(*retained_font, captured_text, { 4, 3 }, { 200, 100, 50, 128 });
+        captured_text = "changed";
+        std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)> reference_font{
+            TTF_OpenFont(ESDEEL_TEST_FONT, 20), TTF_CloseFont
+        };
+        check(static_cast<bool>(reference_font), "reference font opens");
+        if (!reference_font)
+        {
+            return;
+        }
+        std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> reference{
+            TTF_RenderText_Blended(
+                reference_font.get(), expected_text.c_str(), expected_text.size(), { 200, 100, 50, 128 }),
+            SDL_DestroySurface
+        };
+        check(static_cast<bool>(reference), "reference UTF-8 text rasterizes");
+        if (!reference)
+        {
+            return;
+        }
+        bool inspected = false;
+        const auto result = backend->render(
+            { esdeel::clear({ 0, 0, 0 }), operation,
+              [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+              {
+                  int count{};
+                  auto windows = SDL_GetWindows(&count);
+                  auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+                  SDL_free(windows);
+                  if (!renderer)
+                  {
+                      return std::unexpected(esdeel::error_t{ "inspect text", SDL_GetError() });
+                  }
+                  std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+                      SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface
+                  };
+                  if (!pixels)
+                  {
+                      return std::unexpected(esdeel::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
+                  }
+                  int visible_pixels{};
+                  bool matches = true;
+                  for (int y = 0; y < reference->h; ++y)
+                  {
+                      for (int x = 0; x < reference->w; ++x)
+                      {
+                          const auto expected = read_pixel(reference.get(), { x, y });
+                          const auto actual = read_pixel(pixels.get(), { x + 4, y + 3 });
+                          if (!expected || !actual)
+                          {
+                              return std::unexpected(esdeel::error_t{ "SDL_ReadSurfacePixel", SDL_GetError() });
+                          }
+                          const auto blend = [&](Uint8 channel) -> Uint8
+                          { return static_cast<Uint8>(static_cast<unsigned>(channel) * expected->alpha / 255); };
+                          matches = matches && compare(
+                              *actual, { blend(expected->red), blend(expected->green), blend(expected->blue) });
+                          visible_pixels += actual->red != 0;
+                      }
+                  }
+                  check(matches && visible_pixels > 0, "UTF-8 text renders at its location with color and alpha");
+                  inspected = true;
+                  return {};
+              } });
+        check(result.has_value() && inspected, "text factory captures the font and text by value");
+    }
+    check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "fonts do not retain the window or renderer");
+    check(TTF_WasInit() == initial_ttf + 1, "retained font keeps SDL_ttf initialized");
+    retained_font.reset();
+    check(TTF_WasInit() == initial_ttf, "last font handle releases its SDL_ttf reference");
+
+    int load_count{};
+    int render_count{};
+    auto base = make_program();
+    auto app = esdeel::program_t<model_t, message_t, esdeel::font_t>{
+        .initial_model = 0,
+        .to_message = base.to_message,
+        .update = update,
+        .view = [&](const model_t&, const esdeel::font_t& font)
+        {
+            ++render_count;
+            return esdeel::scene_t{
+                esdeel::clear({}), esdeel::draw_text(font, "counter", { 0, 0 }, { 255, 255, 255 })
+            };
+        },
+        .load_assets = [&](esdeel::asset_loader_t& loader)
+        {
+            ++load_count;
+            return loader.load_font(ESDEEL_TEST_FONT, 20);
+        }
+    };
+    check(TTF_Init(), "external SDL_ttf initialization succeeds");
+    const auto run_result = esdeel::run(app, { .frame_interval = std::chrono::milliseconds{ 0 } });
+    check(
+        run_result.has_value() && load_count == 1 && render_count == 2,
+        "font assets load once and are available to each view");
+    check(TTF_WasInit() == initial_ttf + 1, "application preserves external SDL_ttf initialization");
+    TTF_Quit();
+
+    app.view = [](const model_t&, const esdeel::font_t&) -> esdeel::scene_t
+    { throw std::runtime_error("font view exception"); };
+    bool caught = false;
+    try
+    {
+        std::ignore = esdeel::run(std::move(app));
+    }
+    catch (const std::runtime_error& error)
+    {
+        caught = std::string{ error.what() } == "font view exception";
+    }
+    check(
+        caught && TTF_WasInit() == initial_ttf && SDL_WasInit(SDL_INIT_VIDEO) == 0,
+        "callback exceptions propagate while font assets and application resources are released");
+
+    auto failed = make_program();
+    failed.load_assets = [](esdeel::asset_loader_t& loader) -> std::expected<std::monostate, esdeel::error_t>
+    {
+        auto font = loader.load_font("/path/that/does/not/exist.ttf", 20);
+        if (!font)
+        {
+            return std::unexpected(font.error());
+        }
+        return std::monostate{};
+    };
+    const auto failure = esdeel::run(std::move(failed));
+    check(
+        !failure && failure.error().operation == "TTF_OpenFont",
+        "font loading failure propagates through run to application code");
+    check(
+        SDL_WasInit(SDL_INIT_VIDEO) == 0 && TTF_WasInit() == initial_ttf,
+        "font loading failure releases application resources");
+}
+
 }  // namespace
 
 int main()
@@ -350,6 +523,7 @@ int main()
     test_drawing();
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "drawing tests release SDL resources");
     test_texture_loading();
+    test_fonts();
 
     auto missing = make_program();
     missing.update = {};

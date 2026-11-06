@@ -4,8 +4,10 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3_ttf/SDL_ttf.h>
 
 #include <cmath>
+#include <cassert>
 #include <utility>
 
 namespace esdeel
@@ -69,6 +71,24 @@ struct texture_t::implementation_t
         if (texture)
         {
             SDL_DestroyTexture(texture);
+        }
+    }
+};
+
+struct font_t::implementation_t
+{
+    TTF_Font* font{};
+    bool initialized{ false };
+
+    ~implementation_t()
+    {
+        if (font)
+        {
+            TTF_CloseFont(font);
+        }
+        if (initialized)
+        {
+            TTF_Quit();
         }
     }
 };
@@ -154,6 +174,47 @@ auto drawing_context_t::draw_line(point_t<float> from, point_t<float> to, color_
     if (!SDL_RenderLine(impl_->renderer, from.x, from.y, to.x, to.y))
     {
         return std::unexpected(sdl_error("SDL_RenderLine"));
+    }
+    return {};
+}
+
+auto drawing_context_t::draw_text(
+    const font_t& font, const std::string& text, point_t<float> location, color_t color) -> result_t
+{
+    if (!font.impl_)
+    {
+        return std::unexpected(error_t{ "draw text", "Font handle is empty" });
+    }
+    if (!is_valid(location))
+    {
+        return std::unexpected(error_t{ "draw text", "Text coordinates must be finite" });
+    }
+    if (text.empty())
+    {
+        return {};
+    }
+
+    const SDL_Color foreground{ color.red, color.green, color.blue, color.alpha };
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{
+        TTF_RenderText_Blended(font.impl_->font, text.c_str(), text.size(), foreground), SDL_DestroySurface
+    };
+    if (!surface)
+    {
+        return std::unexpected(sdl_error("TTF_RenderText_Blended"));
+    }
+    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{
+        SDL_CreateTextureFromSurface(impl_->renderer, surface.get()), SDL_DestroyTexture
+    };
+    if (!texture)
+    {
+        return std::unexpected(sdl_error("SDL_CreateTextureFromSurface"));
+    }
+    const SDL_FRect destination{
+        location.x, location.y, static_cast<float>(surface->w), static_cast<float>(surface->h)
+    };
+    if (!SDL_RenderTexture(impl_->renderer, texture.get(), nullptr, &destination))
+    {
+        return std::unexpected(sdl_error("SDL_RenderTexture"));
     }
     return {};
 }
@@ -268,6 +329,26 @@ auto runtime_t::load_texture(const std::string& path) -> std::expected<texture_t
     return texture_t{ std::move(texture) };
 }
 
+auto runtime_t::load_font(const std::string& path, float point_size) -> std::expected<font_t, error_t>
+{
+    if (!is_valid(point_size) || point_size <= 0)
+    {
+        return std::unexpected(error_t{ "load font", "Font point size must be finite and positive" });
+    }
+    auto state = std::make_shared<font_t::implementation_t>();
+    if (!TTF_Init())
+    {
+        return std::unexpected(sdl_error("TTF_Init"));
+    }
+    state->initialized = true;
+    state->font = TTF_OpenFont(path.c_str(), point_size);
+    if (!state->font)
+    {
+        return std::unexpected(sdl_error("TTF_OpenFont"));
+    }
+    return font_t{ std::move(state) };
+}
+
 auto runtime_t::create(const window_options_t& options) -> std::expected<runtime_t, error_t>
 {
     if (options.extent.width <= 0 || options.extent.height <= 0 || options.frame_interval.count() < 0)
@@ -353,12 +434,14 @@ auto asset_loader_t::load_texture(const std::string& path) const -> std::expecte
     return runtime_->load_texture(path);
 }
 
-auto texture_t::extent() const -> std::expected<extent_t<float>, error_t>
+auto asset_loader_t::load_font(const std::string& path, float point_size) const -> std::expected<font_t, error_t>
 {
-    if (!impl_)
-    {
-        return std::unexpected(error_t{ "texture extent", "Texture handle is empty" });
-    }
+    return runtime_->load_font(path, point_size);
+}
+
+auto texture_t::extent() const noexcept -> extent_t<float>
+{
+    assert(impl_ && "Cannot query the extent of a moved-from texture");
     return impl_->extent;
 }
 
