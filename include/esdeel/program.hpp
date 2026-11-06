@@ -22,7 +22,7 @@ struct program_t
     using to_message_t = std::function<std::optional<message_type>(const event_t&)>;
     using update_t = std::function<transition_t<model_type>(model_type, const message_type&)>;
     using view_t = std::function<scene_t(const model_type&, const assets_type&)>;
-    using load_assets_t = std::function<std::expected<assets_type, error_t>(asset_loader_t&)>;
+    using load_assets_t = std::function<result_t<assets_type>(asset_loader_t&)>;
 
     model_type initial_model;
     to_message_t to_message;
@@ -32,17 +32,17 @@ struct program_t
 };
 
 template <class Model, class Message, class Assets>
-auto run(program_t<Model, Message, Assets> app, const window_options_t& options = {}) -> std::expected<void, error_t>
+auto run(program_t<Model, Message, Assets> app, const window_options_t& options = {}) -> result_t<>
 {
     if (!app.to_message || !app.update || !app.view)
     {
-        return std::unexpected(error_t{ "run", "All program callbacks must be provided" });
+        return error(error_t{ "run", "All program callbacks must be provided" });
     }
 
     auto backend = detail::runtime_t::create(options);
     if (!backend)
     {
-        return std::unexpected(backend.error());
+        return error(backend.error());
     }
 
     auto loader = backend->make_asset_loader();
@@ -52,7 +52,7 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
         auto loaded_assets = app.load_assets(loader);
         if (!loaded_assets)
         {
-            return std::unexpected(loaded_assets.error());
+            return error(loaded_assets.error());
         }
         assets.emplace(std::move(*loaded_assets));
     }
@@ -62,7 +62,7 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
     }
     else
     {
-        return std::unexpected(error_t{ "run", "A load_assets callback is required for non-default-constructible assets" });
+        return error(error_t{ "run", "A load_assets callback is required for non-default-constructible assets" });
     }
 
     auto model = std::move(app.initial_model);
@@ -99,7 +99,7 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
 
         if (auto result = backend->render(app.view(model, *assets)); !result)
         {
-            return std::unexpected(result.error());
+            return error(result.error());
         }
         std::this_thread::sleep_until(start + options.frame_interval);
     }

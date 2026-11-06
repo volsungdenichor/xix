@@ -19,7 +19,7 @@ class drawing_context_t;
 class image_source_t
 {
 public:
-    static auto load(const std::string& path) -> std::expected<image_source_t, error_t>;
+    static auto load(const std::string& path) -> result_t<image_source_t>;
 
 private:
     friend class detail::runtime_t;
@@ -31,7 +31,7 @@ private:
 class font_source_t
 {
 public:
-    static auto load(const std::string& path) -> std::expected<font_source_t, error_t>;
+    static auto load(const std::string& path) -> result_t<font_source_t>;
 
 private:
     friend class detail::runtime_t;
@@ -82,8 +82,8 @@ public:
     asset_loader_t(asset_loader_t&&) = delete;
     asset_loader_t& operator=(asset_loader_t&&) = delete;
 
-    auto create_texture(const image_source_t& source) const -> std::expected<texture_t, error_t>;
-    auto create_font(const font_source_t& source, float point_size) const -> std::expected<font_t, error_t>;
+    auto create_texture(const image_source_t& source) const -> result_t<texture_t>;
+    auto create_font(const font_source_t& source, float point_size) const -> result_t<font_t>;
 
 private:
     friend class detail::runtime_t;

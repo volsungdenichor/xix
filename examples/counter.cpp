@@ -76,12 +76,12 @@ auto create_assets(
     auto texture = loader.create_texture(image);
     if (!texture)
     {
-        return std::unexpected(texture.error());
+        return forward_error(texture);
     }
     auto font = loader.create_font(font_source, 12.F);
     if (!font)
     {
-        return std::unexpected(font.error());
+        return forward_error(font);
     }
     return assets_t{ std::move(*texture), std::move(*font) };
 }
@@ -113,13 +113,13 @@ int main()
     auto image = esdeel::image_source_t::load("/home/krzysiek/lenna.bmp");
     if (!image)
     {
-        std::cerr << image.error().operation << ": " << image.error().message << '\n';
+        std::cerr << image.error() << '\n';
         return 1;
     }
     auto font = esdeel::font_source_t::load("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
     if (!font)
     {
-        std::cerr << font.error().operation << ": " << font.error().message << '\n';
+        std::cerr << font.error() << '\n';
         return 1;
     }
     auto app = esdeel::program_t<model_t, message_t, assets_t>{
@@ -133,7 +133,7 @@ int main()
     const auto result = esdeel::run(std::move(app), { .title = "esdeel counter: Space + / Backspace - / Escape quit" });
     if (!result)
     {
-        std::cerr << result.error().operation << ": " << result.error().message << '\n';
+        std::cerr << result.error() << '\n';
         return 1;
     }
 }

@@ -6,8 +6,8 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
-#include <cmath>
 #include <cassert>
+#include <cmath>
 #include <utility>
 
 namespace esdeel
@@ -71,28 +71,28 @@ struct font_source_t::implementation_t
     std::size_t size{};
 };
 
-auto image_source_t::load(const std::string& path) -> std::expected<image_source_t, error_t>
+auto image_source_t::load(const std::string& path) -> result_t<image_source_t>
 {
     auto state = std::make_shared<implementation_t>();
     state->surface.reset(SDL_LoadSurface(path.c_str()));
     if (!state->surface)
     {
-        return std::unexpected(sdl_error("SDL_LoadSurface"));
+        return error(sdl_error("SDL_LoadSurface"));
     }
     return image_source_t{ std::move(state) };
 }
 
-auto font_source_t::load(const std::string& path) -> std::expected<font_source_t, error_t>
+auto font_source_t::load(const std::string& path) -> result_t<font_source_t>
 {
     auto state = std::make_shared<implementation_t>();
     state->bytes.reset(SDL_LoadFile(path.c_str(), &state->size));
     if (!state->bytes)
     {
-        return std::unexpected(sdl_error("SDL_LoadFile"));
+        return error(sdl_error("SDL_LoadFile"));
     }
     if (state->size == 0)
     {
-        return std::unexpected(error_t{ "load font source", "Font file is empty" });
+        return error(error_t{ "load font source", "Font file is empty" });
     }
     return font_source_t{ std::move(state) };
 }
@@ -132,101 +132,99 @@ struct font_t::implementation_t
     }
 };
 
-auto drawing_context_t::clear(color_t color) -> result_t
+auto drawing_context_t::clear(color_t color) -> result_t<>
 {
     if (!set_color(impl_->renderer, color))
     {
-        return std::unexpected(sdl_error("SDL_SetRenderDrawColor"));
+        return error(sdl_error("SDL_SetRenderDrawColor"));
     }
     if (!SDL_RenderClear(impl_->renderer))
     {
-        return std::unexpected(sdl_error("SDL_RenderClear"));
+        return error(sdl_error("SDL_RenderClear"));
     }
     return {};
 }
 
-auto drawing_context_t::fill_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t
+auto drawing_context_t::fill_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>
 {
     if (!is_valid(rectangle.location) || !is_valid(rectangle.extent))
     {
-        return std::unexpected(
-            error_t{ "fill rectangle", "Rectangle coordinates must be finite and sizes must be nonnegative" });
+        return error(error_t{ "fill rectangle", "Rectangle coordinates must be finite and sizes must be nonnegative" });
     }
     if (!set_color(impl_->renderer, color))
     {
-        return std::unexpected(sdl_error("SDL_SetRenderDrawColor"));
+        return error(sdl_error("SDL_SetRenderDrawColor"));
     }
     const SDL_FRect bounds = convert(rectangle);
     if (!SDL_RenderFillRect(impl_->renderer, &bounds))
     {
-        return std::unexpected(sdl_error("SDL_RenderFillRect"));
+        return error(sdl_error("SDL_RenderFillRect"));
     }
     return {};
 }
 
-auto drawing_context_t::outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t
+auto drawing_context_t::outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>
 {
     if (!is_valid(rectangle.location) || !is_valid(rectangle.extent))
     {
-        return std::unexpected(
-            error_t{ "outline rectangle", "Rectangle coordinates must be finite and sizes must be nonnegative" });
+        return error(error_t{ "outline rectangle", "Rectangle coordinates must be finite and sizes must be nonnegative" });
     }
     if (!set_color(impl_->renderer, color))
     {
-        return std::unexpected(sdl_error("SDL_SetRenderDrawColor"));
+        return error(sdl_error("SDL_SetRenderDrawColor"));
     }
     const SDL_FRect bounds = convert(rectangle);
     if (!SDL_RenderRect(impl_->renderer, &bounds))
     {
-        return std::unexpected(sdl_error("SDL_RenderRect"));
+        return error(sdl_error("SDL_RenderRect"));
     }
     return {};
 }
 
-auto drawing_context_t::draw_point(point_t<float> point, color_t color) -> result_t
+auto drawing_context_t::draw_point(point_t<float> point, color_t color) -> result_t<>
 {
     if (!is_valid(point))
     {
-        return std::unexpected(error_t{ "draw point", "Point coordinates must be finite" });
+        return error(error_t{ "draw point", "Point coordinates must be finite" });
     }
     if (!set_color(impl_->renderer, color))
     {
-        return std::unexpected(sdl_error("SDL_SetRenderDrawColor"));
+        return error(sdl_error("SDL_SetRenderDrawColor"));
     }
     if (!SDL_RenderPoint(impl_->renderer, point.x, point.y))
     {
-        return std::unexpected(sdl_error("SDL_RenderPoint"));
+        return error(sdl_error("SDL_RenderPoint"));
     }
     return {};
 }
 
-auto drawing_context_t::draw_line(point_t<float> from, point_t<float> to, color_t color) -> result_t
+auto drawing_context_t::draw_line(point_t<float> from, point_t<float> to, color_t color) -> result_t<>
 {
     if (!is_valid(from) || !is_valid(to))
     {
-        return std::unexpected(error_t{ "draw line", "Line coordinates must be finite" });
+        return error(error_t{ "draw line", "Line coordinates must be finite" });
     }
     if (!set_color(impl_->renderer, color))
     {
-        return std::unexpected(sdl_error("SDL_SetRenderDrawColor"));
+        return error(sdl_error("SDL_SetRenderDrawColor"));
     }
     if (!SDL_RenderLine(impl_->renderer, from.x, from.y, to.x, to.y))
     {
-        return std::unexpected(sdl_error("SDL_RenderLine"));
+        return error(sdl_error("SDL_RenderLine"));
     }
     return {};
 }
 
-auto drawing_context_t::draw_text(
-    const font_t& font, const std::string& text, point_t<float> location, color_t color) -> result_t
+auto drawing_context_t::draw_text(const font_t& font, const std::string& text, point_t<float> location, color_t color)
+    -> result_t<>
 {
     if (!font.impl_)
     {
-        return std::unexpected(error_t{ "draw text", "Font handle is empty" });
+        return error(error_t{ "draw text", "Font handle is empty" });
     }
     if (!is_valid(location))
     {
-        return std::unexpected(error_t{ "draw text", "Text coordinates must be finite" });
+        return error(error_t{ "draw text", "Text coordinates must be finite" });
     }
     if (text.empty())
     {
@@ -239,66 +237,62 @@ auto drawing_context_t::draw_text(
     };
     if (!surface)
     {
-        return std::unexpected(sdl_error("TTF_RenderText_Blended"));
+        return error(sdl_error("TTF_RenderText_Blended"));
     }
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{
         SDL_CreateTextureFromSurface(impl_->renderer, surface.get()), SDL_DestroyTexture
     };
     if (!texture)
     {
-        return std::unexpected(sdl_error("SDL_CreateTextureFromSurface"));
+        return error(sdl_error("SDL_CreateTextureFromSurface"));
     }
-    const SDL_FRect destination{
-        location.x, location.y, static_cast<float>(surface->w), static_cast<float>(surface->h)
-    };
+    const SDL_FRect destination{ location.x, location.y, static_cast<float>(surface->w), static_cast<float>(surface->h) };
     if (!SDL_RenderTexture(impl_->renderer, texture.get(), nullptr, &destination))
     {
-        return std::unexpected(sdl_error("SDL_RenderTexture"));
+        return error(sdl_error("SDL_RenderTexture"));
     }
     return {};
 }
 
-auto drawing_context_t::draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t
+auto drawing_context_t::draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t<>
 {
     if (!texture.impl_)
     {
-        return std::unexpected(error_t{ "draw texture", "Texture handle is empty" });
+        return error(error_t{ "draw texture", "Texture handle is empty" });
     }
     if (!is_valid(destination.location) || !is_valid(destination.extent))
     {
-        return std::unexpected(
-            error_t{ "draw texture", "Destination coordinates must be finite and sizes must be nonnegative" });
+        return error(error_t{ "draw texture", "Destination coordinates must be finite and sizes must be nonnegative" });
     }
     const SDL_FRect destination_bounds = convert(destination);
     if (!SDL_RenderTexture(impl_->renderer, texture.impl_->texture, nullptr, &destination_bounds))
     {
-        return std::unexpected(sdl_error("SDL_RenderTexture"));
+        return error(sdl_error("SDL_RenderTexture"));
     }
     return {};
 }
 
 auto drawing_context_t::draw_texture(
-    const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination) -> result_t
+    const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination) -> result_t<>
 {
     if (!texture.impl_)
     {
-        return std::unexpected(error_t{ "draw texture", "Texture handle is empty" });
+        return error(error_t{ "draw texture", "Texture handle is empty" });
     }
     const rectangle_t<float> texture_bounds{ { 0, 0 }, texture.impl_->extent };
     if (!is_valid(source.location) || !is_valid(source.extent) || !contains(texture_bounds, source))
     {
-        return std::unexpected(error_t{ "draw texture", "Source rectangle must be finite and within the texture" });
+        return error(error_t{ "draw texture", "Source rectangle must be finite and within the texture" });
     }
     if (!is_valid(destination.location) || !is_valid(destination.extent))
     {
-        return std::unexpected(
-            error_t{ "draw texture", "Destination coordinates must be finite and sizes must be nonnegative" });
+        return error(error_t{ "draw texture", "Destination coordinates must be finite and sizes must be nonnegative" });
     }
     const SDL_FRect source_bounds = convert(source);
     const SDL_FRect destination_bounds = convert(destination);
     if (!SDL_RenderTexture(impl_->renderer, texture.impl_->texture, &source_bounds, &destination_bounds))
     {
-        return std::unexpected(sdl_error("SDL_RenderTexture"));
+        return error(sdl_error("SDL_RenderTexture"));
     }
     return {};
 }
@@ -339,11 +333,11 @@ auto runtime_t::make_asset_loader() -> asset_loader_t
     return asset_loader_t{ *this };
 }
 
-auto runtime_t::create_texture(const image_source_t& source) -> std::expected<texture_t, error_t>
+auto runtime_t::create_texture(const image_source_t& source) -> result_t<texture_t>
 {
     if (!source.impl_)
     {
-        return std::unexpected(error_t{ "create texture", "Image source is empty" });
+        return error(error_t{ "create texture", "Image source is empty" });
     }
 
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> native_texture{
@@ -351,13 +345,13 @@ auto runtime_t::create_texture(const image_source_t& source) -> std::expected<te
     };
     if (!native_texture)
     {
-        return std::unexpected(sdl_error("SDL_CreateTextureFromSurface"));
+        return error(sdl_error("SDL_CreateTextureFromSurface"));
     }
 
     extent_t<float> extent{};
     if (!SDL_GetTextureSize(native_texture.get(), &extent.width, &extent.height))
     {
-        return std::unexpected(sdl_error("SDL_GetTextureSize"));
+        return error(sdl_error("SDL_GetTextureSize"));
     }
 
     auto texture = std::make_shared<texture_t::implementation_t>();
@@ -367,49 +361,48 @@ auto runtime_t::create_texture(const image_source_t& source) -> std::expected<te
     return texture_t{ std::move(texture) };
 }
 
-auto runtime_t::create_font(const font_source_t& source, float point_size) -> std::expected<font_t, error_t>
+auto runtime_t::create_font(const font_source_t& source, float point_size) -> result_t<font_t>
 {
     if (!source.impl_)
     {
-        return std::unexpected(error_t{ "create font", "Font source is empty" });
+        return error(error_t{ "create font", "Font source is empty" });
     }
     if (!is_valid(point_size) || point_size <= 0)
     {
-        return std::unexpected(error_t{ "create font", "Font point size must be finite and positive" });
+        return error(error_t{ "create font", "Font point size must be finite and positive" });
     }
     auto state = std::make_shared<font_t::implementation_t>();
     if (!TTF_Init())
     {
-        return std::unexpected(sdl_error("TTF_Init"));
+        return error(sdl_error("TTF_Init"));
     }
     state->initialized = true;
     state->source_lifetime = source.impl_;
     state->stream.reset(SDL_IOFromConstMem(source.impl_->bytes.get(), source.impl_->size));
     if (!state->stream)
     {
-        return std::unexpected(sdl_error("SDL_IOFromConstMem"));
+        return error(sdl_error("SDL_IOFromConstMem"));
     }
     state->font = TTF_OpenFontIO(state->stream.get(), false, point_size);
     if (!state->font)
     {
-        return std::unexpected(sdl_error("TTF_OpenFontIO"));
+        return error(sdl_error("TTF_OpenFontIO"));
     }
     return font_t{ std::move(state) };
 }
 
-auto runtime_t::create(const window_options_t& options) -> std::expected<runtime_t, error_t>
+auto runtime_t::create(const window_options_t& options) -> result_t<runtime_t>
 {
     if (options.extent.width <= 0 || options.extent.height <= 0 || options.frame_interval.count() < 0)
     {
-        return std::unexpected(
-            error_t{ "create window", "Dimensions must be positive and frame interval must be nonnegative" });
+        return error(error_t{ "create window", "Dimensions must be positive and frame interval must be nonnegative" });
     }
 
     auto state = std::make_shared<implementation_t>();
     SDL_SetMainReady();
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
     {
-        return std::unexpected(sdl_error("SDL_InitSubSystem"));
+        return error(sdl_error("SDL_InitSubSystem"));
     }
     state->initialized = true;
 
@@ -417,16 +410,16 @@ auto runtime_t::create(const window_options_t& options) -> std::expected<runtime
     state->window = SDL_CreateWindow(options.title.c_str(), options.extent.width, options.extent.height, flags);
     if (!state->window)
     {
-        return std::unexpected(sdl_error("SDL_CreateWindow"));
+        return error(sdl_error("SDL_CreateWindow"));
     }
     state->renderer = SDL_CreateRenderer(state->window, nullptr);
     if (!state->renderer)
     {
-        return std::unexpected(sdl_error("SDL_CreateRenderer"));
+        return error(sdl_error("SDL_CreateRenderer"));
     }
     if (!SDL_SetRenderDrawBlendMode(state->renderer, SDL_BLENDMODE_BLEND))
     {
-        return std::unexpected(sdl_error("SDL_SetRenderDrawBlendMode"));
+        return error(sdl_error("SDL_SetRenderDrawBlendMode"));
     }
     return runtime_t{ std::move(state) };
 }
@@ -450,7 +443,7 @@ auto runtime_t::poll_event() -> std::optional<event_t>
     return std::nullopt;
 }
 
-auto runtime_t::render(const scene_t& scene) -> std::expected<void, error_t>
+auto runtime_t::render(const scene_t& scene) -> result_t<>
 {
     for (const auto& operation : scene)
     {
@@ -465,24 +458,24 @@ auto runtime_t::render(const scene_t& scene) -> std::expected<void, error_t>
     {
         if (auto result = operation(context); !result)
         {
-            return std::unexpected(result.error());
+            return error(result.error());
         }
     }
     if (!SDL_RenderPresent(impl_->renderer))
     {
-        return std::unexpected(sdl_error("SDL_RenderPresent"));
+        return error(sdl_error("SDL_RenderPresent"));
     }
     return {};
 }
 
 }  // namespace detail
 
-auto asset_loader_t::create_texture(const image_source_t& source) const -> std::expected<texture_t, error_t>
+auto asset_loader_t::create_texture(const image_source_t& source) const -> result_t<texture_t>
 {
     return runtime_->create_texture(source);
 }
 
-auto asset_loader_t::create_font(const font_source_t& source, float point_size) const -> std::expected<font_t, error_t>
+auto asset_loader_t::create_font(const font_source_t& source, float point_size) const -> result_t<font_t>
 {
     return runtime_->create_font(source, point_size);
 }

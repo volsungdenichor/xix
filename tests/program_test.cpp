@@ -105,7 +105,7 @@ void test_drawing()
           esdeel::draw_line({ 0, 0 }, { 7, 0 }, { 255, 255, 255 }),
           esdeel::outline_rectangle({ { 4, 4 }, { 3, 3 } }, { 0, 255, 0 }),
           esdeel::draw_point({ 6, 1 }, { 255, 255, 0 }),
-          [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+          [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
           {
               int count = 0;
               auto windows = SDL_GetWindows(&count);
@@ -146,17 +146,17 @@ void test_drawing()
 
     std::vector<int> order;
     const auto failed = backend->render(
-        { { [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+        { { [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
             {
                 order.push_back(1);
                 return {};
             },
-            [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+            [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
             {
                 order.push_back(2);
                 return std::unexpected(esdeel::error_t{ "custom drawing", "requested failure" });
             },
-            [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+            [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
             {
                 order.push_back(3);
                 return {};
@@ -168,7 +168,7 @@ void test_drawing()
 
     bool executed = false;
     const auto empty = backend->render(
-        { { [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+        { { [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
             {
                 executed = true;
                 return {};
@@ -268,7 +268,7 @@ void test_texture_loading()
             return esdeel::scene_t{
                 { esdeel::clear({}),
                   esdeel::draw_texture(assets.texture, { { 2, 0 }, { 2, 2 } }, { { 0, 0 }, { 2, 2 } }),
-                  [](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+                  [](esdeel::drawing_context_t&) -> esdeel::result_t<>
                   {
                       int count = 0;
                       auto windows = SDL_GetWindows(&count);
@@ -301,7 +301,7 @@ void test_texture_loading()
                   } }
             };
         },
-        .load_assets = [&](esdeel::asset_loader_t& loader) -> std::expected<assets_t, esdeel::error_t>
+        .load_assets = [&](esdeel::asset_loader_t& loader) -> esdeel::result_t<assets_t>
         {
             ++load_count;
             auto texture = loader.create_texture(*source);
@@ -348,7 +348,7 @@ void test_texture_loading()
         .to_message = [](const esdeel::event_t&) -> std::optional<message_t> { return std::nullopt; },
         .update = update,
         .view = [](const model_t&, const assets_t&) { return esdeel::scene_t{}; },
-        .load_assets = [](esdeel::asset_loader_t&) -> std::expected<assets_t, esdeel::error_t>
+        .load_assets = [](esdeel::asset_loader_t&) -> esdeel::result_t<assets_t>
         {
             auto image_source = esdeel::image_source_t::load("/path/that/does/not/exist.bmp");
             if (!image_source)
@@ -388,8 +388,8 @@ void test_fonts()
             return;
         }
         auto loader = backend->make_asset_loader();
-        for (const auto point_size : { 0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(),
-                                       std::numeric_limits<float>::infinity() })
+        for (const auto point_size :
+             { 0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
         {
             const auto invalid = loader.create_font(*source, point_size);
             check(!invalid && invalid.error().operation == "create font", "invalid font sizes are rejected");
@@ -433,17 +433,15 @@ void test_fonts()
         std::string captured_text = expected_text;
         auto operation = esdeel::draw_text(*retained_font, captured_text, { 4, 3 }, { 200, 100, 50, 128 });
         captured_text = "changed";
-        std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)> reference_font{
-            TTF_OpenFont(ESDEEL_TEST_FONT, 20), TTF_CloseFont
-        };
+        std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)> reference_font{ TTF_OpenFont(ESDEEL_TEST_FONT, 20),
+                                                                            TTF_CloseFont };
         check(static_cast<bool>(reference_font), "reference font opens");
         if (!reference_font)
         {
             return;
         }
         std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> reference{
-            TTF_RenderText_Blended(
-                reference_font.get(), expected_text.c_str(), expected_text.size(), { 200, 100, 50, 128 }),
+            TTF_RenderText_Blended(reference_font.get(), expected_text.c_str(), expected_text.size(), { 200, 100, 50, 128 }),
             SDL_DestroySurface
         };
         check(static_cast<bool>(reference), "reference UTF-8 text rasterizes");
@@ -453,8 +451,9 @@ void test_fonts()
         }
         bool inspected = false;
         const auto result = backend->render(
-            { esdeel::clear({ 0, 0, 0 }), operation,
-              [&](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+            { esdeel::clear({ 0, 0, 0 }),
+              operation,
+              [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
               {
                   int count{};
                   auto windows = SDL_GetWindows(&count);
@@ -485,8 +484,9 @@ void test_fonts()
                           }
                           const auto blend = [&](Uint8 channel) -> Uint8
                           { return static_cast<Uint8>(static_cast<unsigned>(channel) * expected->alpha / 255); };
-                          matches = matches && compare(
-                              *actual, { blend(expected->red), blend(expected->green), blend(expected->blue) });
+                          matches
+                              = matches
+                                && compare(*actual, { blend(expected->red), blend(expected->green), blend(expected->blue) });
                           visible_pixels += actual->red != 0;
                       }
                   }
@@ -524,14 +524,14 @@ void test_fonts()
         .initial_model = 0,
         .to_message = base.to_message,
         .update = update,
-        .view = [&](const model_t&, const esdeel::font_t& font)
+        .view =
+            [&](const model_t&, const esdeel::font_t& font)
         {
             ++render_count;
-            return esdeel::scene_t{
-                esdeel::clear({}), esdeel::draw_text(font, "counter", { 0, 0 }, { 255, 255, 255 })
-            };
+            return esdeel::scene_t{ esdeel::clear({}), esdeel::draw_text(font, "counter", { 0, 0 }, { 255, 255, 255 }) };
         },
-        .load_assets = [&](esdeel::asset_loader_t& loader)
+        .load_assets =
+            [&](esdeel::asset_loader_t& loader)
         {
             ++load_count;
             return loader.create_font(*source, 20);
@@ -545,8 +545,8 @@ void test_fonts()
     check(TTF_WasInit() == initial_ttf + 1, "application preserves external SDL_ttf initialization");
     TTF_Quit();
 
-    app.view = [](const model_t&, const esdeel::font_t&) -> esdeel::scene_t
-    { throw std::runtime_error("font view exception"); };
+    app.view
+        = [](const model_t&, const esdeel::font_t&) -> esdeel::scene_t { throw std::runtime_error("font view exception"); };
     bool caught = false;
     try
     {
@@ -561,7 +561,7 @@ void test_fonts()
         "callback exceptions propagate while font assets and application resources are released");
 
     auto failed = make_program();
-    failed.load_assets = [](esdeel::asset_loader_t&) -> std::expected<std::monostate, esdeel::error_t>
+    failed.load_assets = [](esdeel::asset_loader_t&) -> esdeel::result_t<std::monostate>
     {
         auto font = esdeel::font_source_t::load("/path/that/does/not/exist.ttf");
         if (!font)
@@ -671,7 +671,7 @@ int main()
     auto throwing = make_program();
     throwing.view = [](model_t, const std::monostate&)
     {
-        return esdeel::scene_t{ { [](esdeel::drawing_context_t&) -> std::expected<void, esdeel::error_t>
+        return esdeel::scene_t{ { [](esdeel::drawing_context_t&) -> esdeel::result_t<>
                                   { throw std::runtime_error("drawing exception"); } } };
     };
     bool caught = false;

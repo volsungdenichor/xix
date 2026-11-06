@@ -15,21 +15,20 @@ class runtime_t;
 class drawing_context_t
 {
 public:
-    using result_t = std::expected<void, error_t>;
     drawing_context_t(const drawing_context_t&) = delete;
     drawing_context_t& operator=(const drawing_context_t&) = delete;
     drawing_context_t(drawing_context_t&&) = delete;
     drawing_context_t& operator=(drawing_context_t&&) = delete;
 
-    auto clear(color_t color) -> result_t;
-    auto fill_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t;
-    auto outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t;
-    auto draw_point(point_t<float> point, color_t color) -> result_t;
-    auto draw_line(point_t<float> from, point_t<float> to, color_t color) -> result_t;
-    auto draw_text(const font_t& font, const std::string& text, point_t<float> location, color_t color) -> result_t;
-    auto draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t;
+    auto clear(color_t color) -> result_t<>;
+    auto fill_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>;
+    auto outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>;
+    auto draw_point(point_t<float> point, color_t color) -> result_t<>;
+    auto draw_line(point_t<float> from, point_t<float> to, color_t color) -> result_t<>;
+    auto draw_text(const font_t& font, const std::string& text, point_t<float> location, color_t color) -> result_t<>;
+    auto draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t<>;
     auto draw_texture(const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination)
-        -> result_t;
+        -> result_t<>;
 
 private:
     friend class detail::runtime_t;

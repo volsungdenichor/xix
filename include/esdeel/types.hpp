@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iostream>
 #include <string>
 #include <variant>
 #include <vector>
@@ -15,7 +16,26 @@ struct error_t
 {
     std::string operation;
     std::string message;
+
+    friend std::ostream& operator<<(std::ostream& os, const error_t& error)
+    {
+        return os << error.operation << ": " << error.message;
+    }
 };
+
+template <class T = void>
+using result_t = std::expected<T, error_t>;
+
+inline auto error(error_t error)
+{
+    return std::unexpected{ std::move(error) };
+}
+
+template <class T>
+inline auto forward_error(result_t<T> result)
+{
+    return error(result.error());
+}
 
 struct color_t
 {
@@ -48,7 +68,7 @@ struct rectangle_t
 
 class drawing_context_t;
 
-using drawing_operation_t = std::function<std::expected<void, error_t>(drawing_context_t&)>;
+using drawing_operation_t = std::function<result_t<>(drawing_context_t&)>;
 
 using scene_t = std::vector<drawing_operation_t>;
 
