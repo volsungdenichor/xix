@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <esdeel/esdeel.hpp>
 #include <iostream>
 #include <optional>
@@ -127,13 +128,12 @@ struct update_t
         const int y = static_cast<int>(current.down) - static_cast<int>(current.up);
         if (x != 0 || y != 0)
         {
-            using direction_t = esdeel::sprite_direction_t;
-            constexpr direction_t directions[3][3]{
-                { direction_t::northwest, direction_t::north, direction_t::northeast },
-                { direction_t::west, direction_t::south, direction_t::east },
-                { direction_t::southwest, direction_t::south, direction_t::southeast }
+            constexpr std::string_view directions[3][3]{
+                { "walk.northwest", "walk.north", "walk.northeast" },
+                { "walk.west", "walk.south", "walk.east" },
+                { "walk.southwest", "walk.south", "walk.southeast" }
             };
-            if (auto result = current.animation.set_direction(directions[y + 1][x + 1]); !result)
+            if (auto result = current.animation.play(directions[y + 1][x + 1]); !result)
             {
                 throw std::runtime_error(result.error().operation + ": " + result.error().message);
             }
@@ -182,7 +182,12 @@ auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
     const esdeel::extent_t<float> display_size{ lenna_size.width * scale, lenna_size.height * scale };
     esdeel::scene_t scene{ esdeel::clear(esdeel::color_t{ 24, 28, 36 }) };
     scene.push_back(esdeel::draw_texture(assets.lenna, { { -40, 20 }, display_size }));
-    scene.push_back(esdeel::draw_texture(assets.sprites, current.animation.source_rectangle(), { { 350, 100 }, { 48, 48 } }));
+    const auto source = current.animation.source_rectangle();
+    if (!source)
+    {
+        throw std::runtime_error(source.error().operation + ": " + source.error().message);
+    }
+    scene.push_back(esdeel::draw_texture(assets.sprites, *source, { { 350, 100 }, { 48, 48 } }));
     for (int i = 0; i < current.count; ++i)
     {
         scene.push_back(
@@ -194,6 +199,43 @@ auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
         esdeel::draw_text(
             assets.font, "Count: " + std::to_string(current.count), { 220.0F, 20.0F }, esdeel::color_t{ 255, 255, 63 }));
     return scene;
+}
+
+auto make_walk_frames(int row, std::chrono::duration<double> duration) -> std::vector<esdeel::sprite_frame_t>
+{
+    std::vector<esdeel::sprite_frame_t> frames;
+    for (int column = 0; column < 4; ++column)
+    {
+        frames.push_back({ { { column * 48.0F, row * 48.0F }, { 48, 48 } }, duration });
+    }
+    return frames;
+}
+
+auto make_walk_animations(double frames_per_second) -> esdeel::result_t<esdeel::sprite_animation_t>
+{
+    if (!std::isfinite(frames_per_second) || frames_per_second <= 0)
+    {
+        return esdeel::error({ "create walk animations", "Frame rate must be finite and positive" });
+    }
+    constexpr std::string_view names[]{
+        "walk.south", "walk.southwest", "walk.west", "walk.northwest",
+        "walk.north", "walk.northeast", "walk.east", "walk.southeast"
+    };
+    esdeel::sprite_animation_t animation;
+    for (int row = 0; row < 8; ++row)
+    {
+        if (auto result = animation.register_animation(
+                std::string{ names[row] }, make_walk_frames(row, std::chrono::duration<double>{ 1.0 / frames_per_second }));
+            !result)
+        {
+            return esdeel::forward_error(result);
+        }
+    }
+    if (auto result = animation.play("walk.south"); !result)
+    {
+        return esdeel::forward_error(result);
+    }
+    return animation;
 }
 
 }  // namespace
@@ -216,7 +258,7 @@ int main(int argc, char** argv)
             return 1;
         }
     }
-    auto animation = esdeel::sprite_animation_t::create({ 48, 48 }, 4, frames_per_second);
+    auto animation = make_walk_animations(frames_per_second);
     if (!animation)
     {
         std::cerr << animation.error() << '\n';
@@ -245,9 +287,9 @@ int main(int argc, char** argv)
         .to_message = to_message,
         .update = update,
         .view = view,
-        .load_assets = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites),
-                        sheet_extent = animation->sheet_extent()](esdeel::asset_loader_t& loader)
-        { return create_assets(loader, image, font, sprites, sheet_extent); }
+        .load_assets = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites)](
+                           esdeel::asset_loader_t& loader)
+        { return create_assets(loader, image, font, sprites, { 192, 384 }); }
     };
     const auto result = esdeel::run(std::move(app), { .title = "esdeel counter: Arrows direction / Space + / Backspace - / Escape quit" });
     if (!result)

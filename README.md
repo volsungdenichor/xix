@@ -142,28 +142,49 @@ Install SDL_ttf with HarfBuzz support if you need complex-script shaping.
 
 ### Sprite animation
 
-`sprite_animation_t` is a renderer-independent animation state for sheets with
-eight direction rows in the order **S, SW, W, NW, N, NE, E, SE**. Frames run
-left-to-right within each row. Create it with the sprite dimensions, number of
-frames per row, and configurable frames per second:
+`sprite_animation_t` is a renderer-independent registry and playback state.
+Register named sequences of source rectangles and per-frame durations; frames
+can have different sizes, durations, and positions anywhere in a texture.
+The application chooses names and builds sequences appropriate to its assets:
 
 ```cpp
-auto animation = esdeel::sprite_animation_t::create({ 48, 48 }, 4, 10.0);
-// In update, propagate/handle errors from:
-animation->advance(tick.elapsed);
-animation->set_direction(esdeel::sprite_direction_t::northeast);
-// In view:
-scene.push_back(esdeel::draw_texture(
-    assets.sprites, animation->source_rectangle(), { { 350, 100 }, { 48, 48 } }));
+using namespace std::chrono_literals;
+esdeel::sprite_animation_t animation;
+// Check each result; registration does not start playback.
+animation.register_animation("walk.south", {
+    { { { 0, 0 }, { 48, 48 } }, 100ms },
+    { { { 48, 0 }, { 48, 48 } }, 150ms }
+});
+animation.register_animation("walk.north", {
+    { { { 10, 96 }, { 48, 48 } }, 100ms }
+});
+animation.play("walk.south");
+// In update, check errors from animation.advance(tick.elapsed) and, when needed,
+// animation.play("walk.north").
+// In view, check the result before drawing:
+auto source = animation.source_rectangle();
+if (source) {
+    scene.push_back(esdeel::draw_texture(
+        assets.sprites, *source, { { 350, 100 }, { 48, 48 } }));
+} else {
+    // Handle source.error().
+}
 ```
 
-Keep animation state in the model and the sheet texture in assets. Playback
-loops and accumulates fractional tick time, including ticks spanning multiple
-frames or cycles. Changing direction preserves playback phase. Frame rate,
-dimensions, frame count, direction, and elapsed time are validated; errors leave
-the existing state unchanged. `sheet_extent()` gives the expected texture size.
+Keep animation state in the model and the texture in assets. Playback loops and
+accumulates fractional frame time, including ticks spanning multiple frames or
+cycles. Switching sequences preserves the frame index (wrapped to the new frame
+count) and fractional progress through that frame. Playing the current sequence
+again does not restart it. Names must be nonempty and unique, sequences must
+contain frames with finite nonnegative coordinates, finite positive sizes, and
+finite positive durations, and elapsed time must be finite and nonnegative.
+Invalid operations leave playback and registration unchanged. Selecting an
+unknown name or accessing playback before `play()` returns an error. Texture
+bounds are validated when drawing.
 
-The counter example loads `/home/krzysiek/Anim.bmp` (192x384, four frames per row).
+The counter example builds eight named walking sequences from the rows of
+`/home/krzysiek/Anim.bmp` (192x384, four frames per row in the order
+**S, SW, W, NW, N, NE, E, SE**).
 Arrow keys select directions; holding two perpendicular arrows selects a diagonal.
 Opposite keys cancel on their axis, and releasing all keys retains the last facing.
 The sprite animates continuously in place; the original counter controls remain.

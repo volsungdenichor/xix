@@ -1,97 +1,156 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <esdeel/types.hpp>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string_view>
+#include <utility>
 
 namespace esdeel
 {
 
-enum class sprite_direction_t
+struct sprite_frame_t
 {
-    south,
-    southwest,
-    west,
-    northwest,
-    north,
-    northeast,
-    east,
-    southeast
+    rectangle_t<float> rectangle;
+    std::chrono::duration<double> duration;
 };
 
 class sprite_animation_t
 {
 public:
-    static auto create(extent_t<int> frame_extent, int frames_per_direction, double frames_per_second)
-        -> result_t<sprite_animation_t>
+    auto register_animation(std::string name, std::vector<sprite_frame_t> frames) -> result_t<>
     {
-        if (frame_extent.width <= 0 || frame_extent.height <= 0 || frames_per_direction <= 0)
+        if (name.empty())
         {
-            return error({ "create sprite animation", "Frame dimensions and frame count must be positive" });
+            return error({ "register sprite animation", "Animation name must not be empty" });
         }
-        if (!std::isfinite(frames_per_second) || frames_per_second <= 0)
+        if (animations_.contains(name))
         {
-            return error({ "create sprite animation", "Frame rate must be finite and positive" });
+            return error({ "register sprite animation", "Animation name is already registered" });
         }
-        return sprite_animation_t{ frame_extent, frames_per_direction, frames_per_second };
+        if (frames.empty())
+        {
+            return error({ "register sprite animation", "Animation must contain at least one frame" });
+        }
+        double cycle_duration{};
+        for (const auto& frame : frames)
+        {
+            const auto& rectangle = frame.rectangle;
+            if (!std::isfinite(rectangle.location.x) || !std::isfinite(rectangle.location.y)
+                || !std::isfinite(rectangle.extent.width) || !std::isfinite(rectangle.extent.height)
+                || rectangle.location.x < 0 || rectangle.location.y < 0
+                || rectangle.extent.width <= 0 || rectangle.extent.height <= 0)
+            {
+                return error({ "register sprite animation", "Frame coordinates must be finite and nonnegative and sizes must be finite and positive" });
+            }
+            if (!std::isfinite(frame.duration.count()) || frame.duration.count() <= 0)
+            {
+                return error({ "register sprite animation", "Frame durations must be finite and positive" });
+            }
+            cycle_duration += frame.duration.count();
+            if (!std::isfinite(cycle_duration))
+            {
+                return error({ "register sprite animation", "Animation duration exceeds the supported range" });
+            }
+        }
+        animations_.emplace(std::move(name), animation_t{ std::move(frames), cycle_duration });
+        return {};
+    }
+
+    auto play(std::string_view name) -> result_t<>
+    {
+        const auto animation = animations_.find(name);
+        if (animation == animations_.end())
+        {
+            return error({ "play sprite animation", "Animation is not registered" });
+        }
+        if (current_ && *current_ == name)
+        {
+            return {};
+        }
+        double fraction{};
+        if (current_)
+        {
+            const auto& previous = animations_.at(*current_);
+            fraction = elapsed_in_frame_ / previous.frames[frame_].duration.count();
+        }
+        frame_ %= animation->second.frames.size();
+        const auto duration = animation->second.frames[frame_].duration.count();
+        elapsed_in_frame_ = std::min(fraction * duration, std::nextafter(duration, 0.0));
+        current_ = animation->first;
+        return {};
     }
 
     auto advance(std::chrono::duration<double> elapsed) -> result_t<>
     {
+        if (!current_)
+        {
+            return error({ "advance sprite animation", "No animation is playing" });
+        }
         if (!std::isfinite(elapsed.count()) || elapsed.count() < 0)
         {
             return error({ "advance sprite animation", "Elapsed time must be finite and nonnegative" });
         }
-        const auto frames = elapsed.count() * frames_per_second_;
-        if (!std::isfinite(frames))
+        const auto& animation = animations_.at(*current_);
+        auto remaining = std::fmod(elapsed.count(), animation.cycle_duration);
+        while (remaining > 0)
         {
-            return error({ "advance sprite animation", "Elapsed time exceeds the supported range" });
+            const auto duration = animation.frames[frame_].duration.count();
+            const auto until_next = duration - elapsed_in_frame_;
+            // Account for rounding in cycle reduction and accumulated tick durations.
+            const auto tolerance = std::min(
+                duration * 1e-12, animation.cycle_duration * (8 * std::numeric_limits<double>::epsilon()));
+            if (remaining < until_next && until_next - remaining > tolerance)
+            {
+                elapsed_in_frame_ += remaining;
+                if (elapsed_in_frame_ < duration)
+                {
+                    break;
+                }
+                remaining = 0;
+            }
+            else
+            {
+                remaining = std::max(0.0, remaining - until_next);
+            }
+            frame_ = (frame_ + 1) % animation.frames.size();
+            elapsed_in_frame_ = 0;
         }
-        // Reduce long ticks before adding them to preserve a bounded animation phase.
-        phase_ = std::fmod(phase_ + std::fmod(frames, frame_count_), frame_count_);
         return {};
     }
 
-    auto set_direction(sprite_direction_t direction) -> result_t<>
+    auto frame() const -> result_t<std::size_t>
     {
-        const auto row = static_cast<int>(direction);
-        if (row < 0 || row >= 8)
+        if (!current_)
         {
-            return error({ "set sprite direction", "Direction must identify one of the eight sprite rows" });
+            return error({ "get sprite animation frame", "No animation is playing" });
         }
-        direction_ = direction;
-        return {};
+        return frame_;
     }
 
-    auto direction() const noexcept -> sprite_direction_t { return direction_; }
-    auto frame() const noexcept -> int { return static_cast<int>(phase_); }
-    auto frames_per_second() const noexcept -> double { return frames_per_second_; }
-
-    auto source_rectangle() const noexcept -> rectangle_t<float>
+    auto source_rectangle() const -> result_t<rectangle_t<float>>
     {
-        return {
-            { static_cast<float>(frame()) * static_cast<float>(frame_extent_.width),
-              static_cast<float>(direction_) * static_cast<float>(frame_extent_.height) },
-            { static_cast<float>(frame_extent_.width), static_cast<float>(frame_extent_.height) }
-        };
-    }
-
-    auto sheet_extent() const noexcept -> extent_t<float>
-    {
-        return { static_cast<float>(frame_extent_.width) * static_cast<float>(frame_count_),
-                 static_cast<float>(frame_extent_.height) * 8.0F };
+        if (!current_)
+        {
+            return error({ "get sprite animation rectangle", "No animation is playing" });
+        }
+        return animations_.at(*current_).frames[frame_].rectangle;
     }
 
 private:
-    sprite_animation_t(extent_t<int> frame_extent, int frame_count, double frames_per_second)
-        : frame_extent_(frame_extent), frame_count_(frame_count), frames_per_second_(frames_per_second)
+    struct animation_t
     {
-    }
+        std::vector<sprite_frame_t> frames;
+        double cycle_duration;
+    };
 
-    extent_t<int> frame_extent_;
-    int frame_count_;
-    double frames_per_second_;
-    double phase_{};
-    sprite_direction_t direction_{ sprite_direction_t::south };
+    std::map<std::string, animation_t, std::less<>> animations_;
+    std::optional<std::string> current_;
+    std::size_t frame_{};
+    double elapsed_in_frame_{};
 };
 
 }  // namespace esdeel
