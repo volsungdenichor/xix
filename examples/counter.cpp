@@ -4,9 +4,11 @@
 #include <esdeel/esdeel.hpp>
 #include <iostream>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "esdeel/drawing_context.hpp"
 
@@ -90,67 +92,67 @@ auto to_message(const esdeel::event_t& input) -> std::optional<message_t>
 
 struct update_t
 {
-    model_t current;
+    model_t model;
 
     auto operator()(const increment_t&) -> esdeel::transition_t<model_t>
     {
-        current.count = std::min(current.count + 1, 20);
-        return { std::move(current) };
+        model.count = std::min(model.count + 1, 20);
+        return { std::move(model) };
     }
 
     auto operator()(const decrement_t&) -> esdeel::transition_t<model_t>
     {
-        current.count = std::max(current.count - 1, 0);
-        return { std::move(current) };
+        model.count = std::max(model.count - 1, 0);
+        return { std::move(model) };
     }
 
-    auto operator()(const quit_t&) const -> esdeel::transition_t<model_t> { return { current, true }; }
+    auto operator()(const quit_t&) const -> esdeel::transition_t<model_t> { return { model, true }; }
 
     auto operator()(const esdeel::tick_t& tick) -> esdeel::transition_t<model_t>
     {
-        if (auto result = current.animation.advance(tick.elapsed); !result)
+        if (auto result = model.animation.advance(tick.elapsed); !result)
         {
             throw std::runtime_error(result.error().operation + ": " + result.error().message);
         }
-        return { std::move(current) };
+        return { std::move(model) };
     }
 
     auto operator()(const arrow_changed_t& input) -> esdeel::transition_t<model_t>
     {
         switch (input.arrow)
         {
-            case arrow_t::up: current.up = input.pressed; break;
-            case arrow_t::down: current.down = input.pressed; break;
-            case arrow_t::left: current.left = input.pressed; break;
-            case arrow_t::right: current.right = input.pressed; break;
+            case arrow_t::up: model.up = input.pressed; break;
+            case arrow_t::down: model.down = input.pressed; break;
+            case arrow_t::left: model.left = input.pressed; break;
+            case arrow_t::right: model.right = input.pressed; break;
         }
-        const int x = static_cast<int>(current.right) - static_cast<int>(current.left);
-        const int y = static_cast<int>(current.down) - static_cast<int>(current.up);
+        const int x = static_cast<int>(model.right) - static_cast<int>(model.left);
+        const int y = static_cast<int>(model.down) - static_cast<int>(model.up);
         if (x != 0 || y != 0)
         {
-            constexpr std::string_view directions[3][3]{
-                { "walk.northwest", "walk.north", "walk.northeast" },
-                { "walk.west", "walk.south", "walk.east" },
-                { "walk.southwest", "walk.south", "walk.southeast" }
-            };
-            if (auto result = current.animation.play(directions[y + 1][x + 1]); !result)
+            constexpr std::string_view directions[3][3]{ { "walk.northwest", "walk.north", "walk.northeast" },
+                                                         { "walk.west", "walk.south", "walk.east" },
+                                                         { "walk.southwest", "walk.south", "walk.southeast" } };
+            if (auto result = model.animation.play(directions[y + 1][x + 1]); !result)
             {
                 throw std::runtime_error(result.error().operation + ": " + result.error().message);
             }
         }
-        return { std::move(current) };
+        return { std::move(model) };
     }
 };
 
-auto update(model_t current, const message_t& input) -> esdeel::transition_t<model_t>
+auto update(model_t model, const message_t& input) -> esdeel::transition_t<model_t>
 {
-    return std::visit(update_t{ std::move(current) }, input);
+    return std::visit(update_t{ std::move(model) }, input);
 }
 
 auto create_assets(
-    esdeel::asset_loader_t& loader, const esdeel::image_source_t& image, const esdeel::font_source_t& font_source,
-    const esdeel::image_source_t& sprite_source, esdeel::extent_t<float> expected_sheet_extent)
-    -> std::expected<assets_t, esdeel::error_t>
+    esdeel::asset_loader_t& loader,
+    const esdeel::image_source_t& image,
+    const esdeel::font_source_t& font_source,
+    const esdeel::image_source_t& sprite_source,
+    esdeel::extent_t<float> expected_sheet_extent) -> std::expected<assets_t, esdeel::error_t>
 {
     auto texture = loader.create_texture(image);
     if (!texture)
@@ -175,20 +177,20 @@ auto create_assets(
     return assets_t{ std::move(*texture), std::move(*font), std::move(*sprites) };
 }
 
-auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
+auto view(const model_t& model, const assets_t& assets) -> esdeel::scene_t
 {
     const auto lenna_size = assets.lenna.extent();
     const auto scale = std::min(160.0F / lenna_size.width, 160.0F / lenna_size.height);
     const esdeel::extent_t<float> display_size{ lenna_size.width * scale, lenna_size.height * scale };
     esdeel::scene_t scene{ esdeel::clear(esdeel::color_t{ 24, 28, 36 }) };
     scene.push_back(esdeel::draw_texture(assets.lenna, { { -40, 20 }, display_size }));
-    const auto source = current.animation.source_rectangle();
+    const auto source = model.animation.source_rectangle();
     if (!source)
     {
         throw std::runtime_error(source.error().operation + ": " + source.error().message);
     }
     scene.push_back(esdeel::draw_texture(assets.sprites, *source, { { 350, 100 }, { 48, 48 } }));
-    for (int i = 0; i < current.count; ++i)
+    for (int i = 0; i < model.count; ++i)
     {
         scene.push_back(
             esdeel::fill_rectangle(
@@ -197,18 +199,8 @@ auto view(const model_t& current, const assets_t& assets) -> esdeel::scene_t
     }
     scene.push_back(
         esdeel::draw_text(
-            assets.font, "Count: " + std::to_string(current.count), { 220.0F, 20.0F }, esdeel::color_t{ 255, 255, 63 }));
+            assets.font, "Count: " + std::to_string(model.count), { 220.0F, 20.0F }, esdeel::color_t{ 255, 255, 63 }));
     return scene;
-}
-
-auto make_walk_frames(int row, std::chrono::duration<double> duration) -> std::vector<esdeel::sprite_frame_t>
-{
-    std::vector<esdeel::sprite_frame_t> frames;
-    for (int column = 0; column < 4; ++column)
-    {
-        frames.push_back({ { { column * 48.0F, row * 48.0F }, { 48, 48 } }, duration });
-    }
-    return frames;
 }
 
 auto make_walk_animations(double frames_per_second) -> esdeel::result_t<esdeel::sprite_animation_t>
@@ -217,15 +209,19 @@ auto make_walk_animations(double frames_per_second) -> esdeel::result_t<esdeel::
     {
         return esdeel::error({ "create walk animations", "Frame rate must be finite and positive" });
     }
-    constexpr std::string_view names[]{
-        "walk.south", "walk.southwest", "walk.west", "walk.northwest",
-        "walk.north", "walk.northeast", "walk.east", "walk.southeast"
-    };
+    constexpr std::string_view names[]{ "walk.south", "walk.southwest", "walk.west", "walk.northwest",
+                                        "walk.north", "walk.northeast", "walk.east", "walk.southeast" };
+    const auto duration = std::chrono::duration<double>{ 1.0 / frames_per_second };
     esdeel::sprite_animation_t animation;
     for (int row = 0; row < 8; ++row)
     {
         if (auto result = animation.register_animation(
-                std::string{ names[row] }, make_walk_frames(row, std::chrono::duration<double>{ 1.0 / frames_per_second }));
+                std::string{ names[row] },
+                std::views::iota(0, 4)
+                    | std::views::transform(
+                        [&](int column)
+                        { return esdeel::sprite_frame_t{ { { column * 48.0F, row * 48.0F }, { 48, 48 } }, duration }; })
+                    | std::ranges::to<std::vector>());
             !result)
         {
             return esdeel::forward_error(result);
@@ -287,11 +283,12 @@ int main(int argc, char** argv)
         .to_message = to_message,
         .update = update,
         .view = view,
-        .load_assets = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites)](
-                           esdeel::asset_loader_t& loader)
+        .load_assets
+        = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites)](esdeel::asset_loader_t& loader)
         { return create_assets(loader, image, font, sprites, { 192, 384 }); }
     };
-    const auto result = esdeel::run(std::move(app), { .title = "esdeel counter: Arrows direction / Space + / Backspace - / Escape quit" });
+    const auto result
+        = esdeel::run(std::move(app), { .title = "esdeel counter: Arrows direction / Space + / Backspace - / Escape quit" });
     if (!result)
     {
         std::cerr << result.error() << '\n';
