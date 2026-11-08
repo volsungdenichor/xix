@@ -15,6 +15,35 @@ namespace esdeel
 namespace
 {
 
+template <typename T, auto Destroy>
+using sdl_ptr = std::unique_ptr<T, decltype(Destroy)>;
+
+class ttf_lifetime_t
+{
+public:
+    ttf_lifetime_t() = default;
+    ttf_lifetime_t(const ttf_lifetime_t&) = delete;
+    auto operator=(const ttf_lifetime_t&) -> ttf_lifetime_t& = delete;
+
+    ~ttf_lifetime_t()
+    {
+        if (initialized_)
+        {
+            TTF_Quit();
+        }
+    }
+
+    auto initialize() -> bool
+    {
+        assert(!initialized_);
+        initialized_ = TTF_Init();
+        return initialized_;
+    }
+
+private:
+    bool initialized_{};
+};
+
 auto sdl_error(const char* operation) -> error_t
 {
     return { operation, SDL_GetError() };
@@ -62,12 +91,12 @@ struct drawing_context_t::implementation_t
 
 struct image_source_t::implementation_t
 {
-    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{ nullptr, SDL_DestroySurface };
+    sdl_ptr<SDL_Surface, SDL_DestroySurface> surface{ nullptr, SDL_DestroySurface };
 };
 
 struct font_source_t::implementation_t
 {
-    std::unique_ptr<void, decltype(&SDL_free)> bytes{ nullptr, SDL_free };
+    sdl_ptr<void, SDL_free> bytes{ nullptr, SDL_free };
     std::size_t size{};
 };
 
@@ -99,37 +128,19 @@ auto font_source_t::load(const std::string& path) -> result_t<font_source_t>
 
 struct texture_t::implementation_t
 {
-    SDL_Texture* texture{};
-    extent_t<float> extent{};
+    // Keep the renderer alive until after the texture is destroyed.
     std::shared_ptr<void> renderer_lifetime;
-
-    ~implementation_t()
-    {
-        if (texture)
-        {
-            SDL_DestroyTexture(texture);
-        }
-    }
+    sdl_ptr<SDL_Texture, SDL_DestroyTexture> texture{ nullptr, SDL_DestroyTexture };
+    extent_t<float> extent{};
 };
 
 struct font_t::implementation_t
 {
-    TTF_Font* font{};
-    bool initialized{ false };
+    // Reverse destruction order: font, stream, source bytes, then SDL_ttf.
+    ttf_lifetime_t ttf_lifetime;
     std::shared_ptr<void> source_lifetime;
-    std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> stream{ nullptr, SDL_CloseIO };
-
-    ~implementation_t()
-    {
-        if (font)
-        {
-            TTF_CloseFont(font);
-        }
-        if (initialized)
-        {
-            TTF_Quit();
-        }
-    }
+    sdl_ptr<SDL_IOStream, SDL_CloseIO> stream{ nullptr, SDL_CloseIO };
+    sdl_ptr<TTF_Font, TTF_CloseFont> font{ nullptr, TTF_CloseFont };
 };
 
 auto drawing_context_t::clear(color_t color) -> result_t<>
@@ -232,14 +243,14 @@ auto drawing_context_t::draw_text(const font_t& font, const std::string& text, p
     }
 
     const SDL_Color foreground{ color.red, color.green, color.blue, color.alpha };
-    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{
-        TTF_RenderText_Blended(font.impl_->font, text.c_str(), text.size(), foreground), SDL_DestroySurface
+    sdl_ptr<SDL_Surface, SDL_DestroySurface> surface{
+        TTF_RenderText_Blended(font.impl_->font.get(), text.c_str(), text.size(), foreground), SDL_DestroySurface
     };
     if (!surface)
     {
         return error(sdl_error("TTF_RenderText_Blended"));
     }
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{
+    sdl_ptr<SDL_Texture, SDL_DestroyTexture> texture{
         SDL_CreateTextureFromSurface(impl_->renderer, surface.get()), SDL_DestroyTexture
     };
     if (!texture)
@@ -265,7 +276,7 @@ auto drawing_context_t::draw_texture(const texture_t& texture, const rectangle_t
         return error(error_t{ "draw texture", "Destination coordinates must be finite and sizes must be nonnegative" });
     }
     const SDL_FRect destination_bounds = convert(destination);
-    if (!SDL_RenderTexture(impl_->renderer, texture.impl_->texture, nullptr, &destination_bounds))
+    if (!SDL_RenderTexture(impl_->renderer, texture.impl_->texture.get(), nullptr, &destination_bounds))
     {
         return error(sdl_error("SDL_RenderTexture"));
     }
@@ -290,7 +301,7 @@ auto drawing_context_t::draw_texture(
     }
     const SDL_FRect source_bounds = convert(source);
     const SDL_FRect destination_bounds = convert(destination);
-    if (!SDL_RenderTexture(impl_->renderer, texture.impl_->texture, &source_bounds, &destination_bounds))
+    if (!SDL_RenderTexture(impl_->renderer, texture.impl_->texture.get(), &source_bounds, &destination_bounds))
     {
         return error(sdl_error("SDL_RenderTexture"));
     }
@@ -340,7 +351,7 @@ auto runtime_t::create_texture(const image_source_t& source) -> result_t<texture
         return error(error_t{ "create texture", "Image source is empty" });
     }
 
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> native_texture{
+    sdl_ptr<SDL_Texture, SDL_DestroyTexture> native_texture{
         SDL_CreateTextureFromSurface(impl_->renderer, source.impl_->surface.get()), SDL_DestroyTexture
     };
     if (!native_texture)
@@ -355,7 +366,7 @@ auto runtime_t::create_texture(const image_source_t& source) -> result_t<texture
     }
 
     auto texture = std::make_shared<texture_t::implementation_t>();
-    texture->texture = native_texture.release();
+    texture->texture = std::move(native_texture);
     texture->extent = extent;
     texture->renderer_lifetime = impl_;
     return texture_t{ std::move(texture) };
@@ -372,18 +383,17 @@ auto runtime_t::create_font(const font_source_t& source, float point_size) -> re
         return error(error_t{ "create font", "Font point size must be finite and positive" });
     }
     auto state = std::make_shared<font_t::implementation_t>();
-    if (!TTF_Init())
+    if (!state->ttf_lifetime.initialize())
     {
         return error(sdl_error("TTF_Init"));
     }
-    state->initialized = true;
     state->source_lifetime = source.impl_;
     state->stream.reset(SDL_IOFromConstMem(source.impl_->bytes.get(), source.impl_->size));
     if (!state->stream)
     {
         return error(sdl_error("SDL_IOFromConstMem"));
     }
-    state->font = TTF_OpenFontIO(state->stream.get(), false, point_size);
+    state->font.reset(TTF_OpenFontIO(state->stream.get(), false, point_size));
     if (!state->font)
     {
         return error(sdl_error("TTF_OpenFontIO"));

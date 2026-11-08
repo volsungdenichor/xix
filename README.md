@@ -107,7 +107,9 @@ source region in pixel coordinates with
 `draw_texture(texture, source, destination)`. Source regions must be within
 the texture bounds. SDL types stay private to the implementation. SDL 3.4's
 built-in loader accepts BMP and PNG images; other formats require an
-image-loading library outside esdeel.
+image-loading library outside esdeel. Texture handles retain their renderer and
+window until the last copy is released, even after `run` returns. Release them
+on the main thread.
 
 ### Fonts and text
 

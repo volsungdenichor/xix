@@ -319,6 +319,7 @@ void test_texture_loading()
     check(result.has_value(), "texture asset program runs successfully");
     check(load_count == 1 && render_count == 1, "assets load once before the view is rendered");
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "texture assets are released before the renderer");
+    std::optional<esdeel::texture_t> retained_texture;
     {
         auto backend = esdeel::detail::runtime_t::create({});
         check(backend.has_value(), "second renderer can materialize the same source");
@@ -336,12 +337,30 @@ void test_texture_loading()
             }
             const auto texture = loader.create_texture(*source);
             check(texture.has_value(), "image source is reusable after its file is removed");
+            if (texture)
+            {
+                retained_texture.emplace(*texture);
+            }
             auto moved_source = std::move(*source);
             const auto empty = loader.create_texture(*source);
             check(!empty && empty.error().operation == "create texture", "moved-from image source is rejected");
             check(loader.create_texture(moved_source).has_value(), "moved image source remains usable");
         }
     }
+    if (retained_texture)
+    {
+        check(SDL_WasInit(SDL_INIT_VIDEO) != 0, "retained texture keeps the runtime alive");
+        int window_count = 0;
+        auto windows = SDL_GetWindows(&window_count);
+        check(windows && window_count == 1 && SDL_GetRenderer(windows[0]), "retained texture keeps its renderer alive");
+        SDL_free(windows);
+        auto texture_copy = *retained_texture;
+        retained_texture.reset();
+        check(SDL_WasInit(SDL_INIT_VIDEO) != 0, "texture copy keeps the runtime alive");
+        const auto size = texture_copy.extent();
+        check(size.width == 4 && size.height == 2, "retained texture copy remains usable");
+    }
+    check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "last texture copy releases the runtime");
 
     auto failed_load = esdeel::program_t<model_t, message_t, assets_t>{
         .initial_model = 0,
@@ -498,6 +517,10 @@ void test_fonts()
     }
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "fonts do not retain the window or renderer");
     check(TTF_WasInit() == initial_ttf + 1, "retained font keeps SDL_ttf initialized");
+    auto font_copy = *retained_font;
+    retained_font.reset();
+    check(TTF_WasInit() == initial_ttf + 1, "font copy keeps SDL_ttf initialized");
+    retained_font.emplace(std::move(font_copy));
     retained_font.reset();
     check(TTF_WasInit() == initial_ttf, "last font handle releases its SDL_ttf reference");
 
