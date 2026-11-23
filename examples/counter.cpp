@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <xix/xix.hpp>
 #include <iostream>
 #include <optional>
 #include <ranges>
@@ -9,6 +8,7 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+#include <xix/xix.hpp>
 
 #include "xix/drawing_context.hpp"
 
@@ -192,12 +192,18 @@ auto view(const model_t& model, const assets_t& assets) -> xix::scene_t
         throw std::runtime_error(source.error().operation + ": " + source.error().message);
     }
     scene.push_back(xix::draw_texture(assets.sprites, *source, { { 350, 100 }, { 48, 48 } }));
-    for (int i = 0; i < model.count; ++i)
+    for (auto item : std::views::iota(0, model.count)
+                         | std::views::transform(
+                             [](int i)
+                             {
+                                 return xix::rectangle_t<float>{ { 20.0F + static_cast<float>(i % 10) * 75.0F,
+                                                                   220.0F + i / 10.F * 75.0F },
+                                                                 { 60.0F, 60.0F } };
+                             })
+                         | std::views::transform([](const auto& rect)
+                                                 { return xix::fill_rectangle(rect, xix::color_t{ 80, 180, 240 }); }))
     {
-        scene.push_back(
-            xix::fill_rectangle(
-                { { 20.0F + static_cast<float>(i % 10) * 75.0F, 220.0F + i / 10.F * 75.0F }, { 60.0F, 60.0F } },
-                xix::color_t{ 80, 180, 240 }));
+        scene.push_back(item);
     }
     scene.push_back(
         xix::draw_text(
@@ -285,9 +291,8 @@ int main(int argc, char** argv)
         .to_message = to_message,
         .update = update,
         .view = view,
-        .load_assets
-        = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites)](xix::asset_loader_t& loader)
-        { return create_assets(loader, image, font, sprites, { 192, 384 }); }
+        .load_assets = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites)](
+                           xix::asset_loader_t& loader) { return create_assets(loader, image, font, sprites, { 192, 384 }); }
     };
     const auto result
         = xix::run(std::move(app), { .title = "xix counter: Arrows direction / Space + / Backspace - / Escape quit" });
