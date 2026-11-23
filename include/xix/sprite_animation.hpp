@@ -2,14 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <esdeel/types.hpp>
+#include <xix/types.hpp>
 #include <limits>
 #include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
 
-namespace esdeel
+namespace xix
 {
 
 struct sprite_frame_t
@@ -153,4 +153,4 @@ private:
     double elapsed_in_frame_{};
 };
 
-}  // namespace esdeel
+}  // namespace xix

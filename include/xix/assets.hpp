@@ -4,9 +4,9 @@
 #include <string>
 #include <utility>
 
-#include <esdeel/types.hpp>
+#include <xix/types.hpp>
 
-namespace esdeel
+namespace xix
 {
 namespace detail
 {
@@ -90,4 +90,4 @@ private:
     detail::runtime_t* runtime_;
 };
 
-}  // namespace esdeel
+}  // namespace xix

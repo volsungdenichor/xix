@@ -1,5 +1,5 @@
-#include <esdeel/detail/runtime.hpp>
-#include <esdeel/drawing_context.hpp>
+#include <xix/detail/runtime.hpp>
+#include <xix/drawing_context.hpp>
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <utility>
 
-namespace esdeel
+namespace xix
 {
 namespace
 {
@@ -496,4 +496,4 @@ auto texture_t::extent() const noexcept -> extent_t<float>
     return impl_->extent;
 }
 
-}  // namespace esdeel
+}  // namespace xix

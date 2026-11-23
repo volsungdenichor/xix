@@ -1,4 +1,4 @@
-#include <esdeel/esdeel.hpp>
+#include <xix/xix.hpp>
 
 #include <iostream>
 #include <limits>
@@ -16,7 +16,7 @@ void check(bool condition, const char* description)
     }
 }
 
-auto is_rectangle(const esdeel::result_t<esdeel::rectangle_t<float>>& result, float x, float y, float width, float height)
+auto is_rectangle(const xix::result_t<xix::rectangle_t<float>>& result, float x, float y, float width, float height)
     -> bool
 {
     return result && result->location.x == x && result->location.y == y && result->extent.width == width
@@ -27,7 +27,7 @@ auto is_rectangle(const esdeel::result_t<esdeel::rectangle_t<float>>& result, fl
 int main()
 {
     using namespace std::chrono_literals;
-    using esdeel::sprite_frame_t;
+    using xix::sprite_frame_t;
     const std::vector<sprite_frame_t> south{
         { { { 10, 70 }, { 12, 16 } }, 100ms },
         { { { 42, 3 }, { 20, 8 } }, 200ms },
@@ -37,7 +37,7 @@ int main()
         { { { 200, 8 }, { 5, 6 } }, 400ms },
         { { { 16, 50 }, { 9, 10 } }, 800ms }
     };
-    esdeel::sprite_animation_t animation;
+    xix::sprite_animation_t animation;
     check(!animation.frame() && !animation.source_rectangle() && !animation.advance(1ms),
           "playback requires a selected animation");
     check(animation.register_animation("walk.south", south).has_value(), "arbitrary frames can be registered");
@@ -96,12 +96,12 @@ int main()
               { { { 0, 0 }, { 1, 1 } }, std::chrono::duration<double>{ max } }
           }), "overflowing cycle duration is rejected");
     for (const auto rectangle : {
-             esdeel::rectangle_t<float>{ { -1, 0 }, { 1, 1 } },
-             esdeel::rectangle_t<float>{ { 0, -1 }, { 1, 1 } },
-             esdeel::rectangle_t<float>{ { 0, 0 }, { 0, 1 } },
-             esdeel::rectangle_t<float>{ { 0, 0 }, { 1, -1 } },
-             esdeel::rectangle_t<float>{ { static_cast<float>(nan), 0 }, { 1, 1 } },
-             esdeel::rectangle_t<float>{ { 0, 0 }, { 1, static_cast<float>(infinity) } }
+             xix::rectangle_t<float>{ { -1, 0 }, { 1, 1 } },
+             xix::rectangle_t<float>{ { 0, -1 }, { 1, 1 } },
+             xix::rectangle_t<float>{ { 0, 0 }, { 0, 1 } },
+             xix::rectangle_t<float>{ { 0, 0 }, { 1, -1 } },
+             xix::rectangle_t<float>{ { static_cast<float>(nan), 0 }, { 1, 1 } },
+             xix::rectangle_t<float>{ { 0, 0 }, { 1, static_cast<float>(infinity) } }
          })
     {
         check(!animation.register_animation("invalid", { { rectangle, 1s } }), "invalid rectangle is rejected");
@@ -116,11 +116,11 @@ int main()
     check(animation.register_animation("valid-after-failure", south).has_value(),
           "failed registrations do not reserve names");
 
-    esdeel::sprite_animation_t boundary;
+    xix::sprite_animation_t boundary;
     check(boundary.register_animation("boundary", south).has_value() && boundary.play("boundary").has_value()
               && boundary.advance(99ms).has_value() && boundary.frame() == 0,
           "rounding tolerance does not advance measurably early");
-    esdeel::sprite_animation_t small_ticks;
+    xix::sprite_animation_t small_ticks;
     check(small_ticks.register_animation("small-ticks", south).has_value() && small_ticks.play("small-ticks").has_value(),
           "small-tick animation starts");
     for (int i = 0; i < 1000; ++i)
@@ -128,7 +128,7 @@ int main()
         check(small_ticks.advance(100us).has_value(), "small tick is accepted");
     }
     check(small_ticks.frame() == 1, "many small ticks reach the frame boundary");
-    esdeel::sprite_animation_t mixed_durations;
+    xix::sprite_animation_t mixed_durations;
     check(mixed_durations.register_animation("mixed", {
               { { { 0, 0 }, { 1, 1 } }, std::chrono::duration<double>{ 1e-100 } },
               { { { 1, 0 }, { 1, 1 } }, std::chrono::duration<double>{ 1e100 } }

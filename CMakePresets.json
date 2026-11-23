@@ -13,7 +13,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "BUILD_TESTING": "ON",
-        "ESDEEL_BUILD_EXAMPLES": "ON",
+        "XIX_BUILD_EXAMPLES": "ON",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     },
@@ -23,7 +23,7 @@
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/dev-fetch",
       "cacheVariables": {
-        "ESDEEL_FETCH_SDL": "ON"
+        "XIX_FETCH_SDL": "ON"
       }
     }
   ],

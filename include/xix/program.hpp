@@ -1,7 +1,7 @@
 #pragma once
 
 #include <chrono>
-#include <esdeel/detail/runtime.hpp>
+#include <xix/detail/runtime.hpp>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -10,7 +10,7 @@
 #include <utility>
 #include <variant>
 
-namespace esdeel
+namespace xix
 {
 
 template <class Model, class Message, class Assets = std::monostate>
@@ -105,4 +105,4 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
     }
 }
 
-}  // namespace esdeel
+}  // namespace xix

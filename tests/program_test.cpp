@@ -1,7 +1,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
-#include <esdeel/esdeel.hpp>
+#include <xix/xix.hpp>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "esdeel/types.hpp"
+#include "xix/types.hpp"
 
 namespace
 {
@@ -35,23 +35,23 @@ enum class message_t
     quit
 };
 
-esdeel::transition_t<model_t> update(model_t model, const message_t& input)
+xix::transition_t<model_t> update(model_t model, const message_t& input)
 {
     return { model + 1, input == message_t::quit || model >= 2 };
 }
 
-esdeel::scene_t view(model_t model, const std::monostate&)
+xix::scene_t view(model_t model, const std::monostate&)
 {
-    return { { esdeel::clear({ 10, 20, 30 }),
-               esdeel::fill_rectangle({ { static_cast<float>(model), 0 }, { 16, 16 } }, { 255, 0, 0, 128 }) } };
+    return { { xix::clear({ 10, 20, 30 }),
+               xix::fill_rectangle({ { static_cast<float>(model), 0 }, { 16, 16 } }, { 255, 0, 0, 128 }) } };
 }
 
-esdeel::program_t<model_t, message_t> make_program()
+xix::program_t<model_t, message_t> make_program()
 {
     return { model_t{ 0 },
-             [](const esdeel::event_t& input) -> std::optional<message_t>
+             [](const xix::event_t& input) -> std::optional<message_t>
              {
-                 if (std::holds_alternative<esdeel::tick_t>(input))
+                 if (std::holds_alternative<xix::tick_t>(input))
                  {
                      return message_t::advance;
                  }
@@ -62,14 +62,14 @@ esdeel::program_t<model_t, message_t> make_program()
              {} };
 }
 
-bool compare(const esdeel::color_t& lhs, const esdeel::color_t& rhs)
+bool compare(const xix::color_t& lhs, const xix::color_t& rhs)
 {
     const auto close = [](Uint8 actual, Uint8 value)
     { return actual >= static_cast<int>(value) - 1 && actual <= static_cast<int>(value) + 1; };
     return close(lhs.red, rhs.red) && close(lhs.green, rhs.green) && close(lhs.blue, rhs.blue);
 }
 
-std::optional<esdeel::color_t> read_pixel(SDL_Surface* surface, esdeel::point_t<int> location)
+std::optional<xix::color_t> read_pixel(SDL_Surface* surface, xix::point_t<int> location)
 {
     Uint8 red{}, green{}, blue{}, alpha{};
     if (!SDL_ReadSurfacePixel(surface, location.x, location.y, &red, &green, &blue, &alpha))
@@ -77,15 +77,15 @@ std::optional<esdeel::color_t> read_pixel(SDL_Surface* surface, esdeel::point_t<
         std::cerr << "SDL_ReadSurfacePixel: " << SDL_GetError() << '\n';
         return std::nullopt;
     }
-    return esdeel::color_t{ red, green, blue, alpha };
+    return xix::color_t{ red, green, blue, alpha };
 }
 
 void test_drawing()
 {
-    static_assert(!std::is_copy_constructible_v<esdeel::drawing_context_t>);
-    static_assert(!std::is_move_constructible_v<esdeel::drawing_context_t>);
+    static_assert(!std::is_copy_constructible_v<xix::drawing_context_t>);
+    static_assert(!std::is_move_constructible_v<xix::drawing_context_t>);
 
-    auto backend = esdeel::detail::runtime_t::create({ .extent = { 8, 8 } });
+    auto backend = xix::detail::runtime_t::create({ .extent = { 8, 8 } });
     check(backend.has_value(), "drawing test runtime is created");
     if (!backend)
     {
@@ -93,19 +93,19 @@ void test_drawing()
         return;
     }
 
-    esdeel::rectangle_t<float> rectangle{ { 1, 1 }, { 4, 4 } };
-    auto rectangle_operation = esdeel::fill_rectangle(rectangle, { 255, 0, 0 });
+    xix::rectangle_t<float> rectangle{ { 1, 1 }, { 4, 4 } };
+    auto rectangle_operation = xix::fill_rectangle(rectangle, { 255, 0, 0 });
 
     bool inspected = false;
-    esdeel::scene_t frame{
-        { esdeel::fill_rectangle({ { 0, 0 }, { 8, 8 } }, { 0, 255, 0 }),
-          esdeel::clear({ 10, 20, 30 }),
+    xix::scene_t frame{
+        { xix::fill_rectangle({ { 0, 0 }, { 8, 8 } }, { 0, 255, 0 }),
+          xix::clear({ 10, 20, 30 }),
           rectangle_operation,
-          esdeel::fill_rectangle({ { 2, 2 }, { 1, 1 } }, { 0, 0, 255, 128 }),
-          esdeel::draw_line({ 0, 0 }, { 7, 0 }, { 255, 255, 255 }),
-          esdeel::outline_rectangle({ { 4, 4 }, { 3, 3 } }, { 0, 255, 0 }),
-          esdeel::draw_point({ 6, 1 }, { 255, 255, 0 }),
-          [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
+          xix::fill_rectangle({ { 2, 2 }, { 1, 1 } }, { 0, 0, 255, 128 }),
+          xix::draw_line({ 0, 0 }, { 7, 0 }, { 255, 255, 255 }),
+          xix::outline_rectangle({ { 4, 4 }, { 3, 3 } }, { 0, 255, 0 }),
+          xix::draw_point({ 6, 1 }, { 255, 255, 0 }),
+          [&](xix::drawing_context_t&) -> xix::result_t<>
           {
               int count = 0;
               auto windows = SDL_GetWindows(&count);
@@ -113,15 +113,15 @@ void test_drawing()
               SDL_free(windows);
               if (!renderer)
               {
-                  return std::unexpected(esdeel::error_t{ "inspect rendering", SDL_GetError() });
+                  return std::unexpected(xix::error_t{ "inspect rendering", SDL_GetError() });
               }
               std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{ SDL_RenderReadPixels(renderer, nullptr),
                                                                                    SDL_DestroySurface };
               if (!surface)
               {
-                  return std::unexpected(esdeel::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
+                  return std::unexpected(xix::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
               }
-              const auto pixel_matches = [&](int x, int y, esdeel::color_t expected)
+              const auto pixel_matches = [&](int x, int y, xix::color_t expected)
               {
                   const auto actual = read_pixel(surface.get(), { x, y });
                   return actual && compare(expected, *actual);
@@ -146,17 +146,17 @@ void test_drawing()
 
     std::vector<int> order;
     const auto failed = backend->render(
-        { { [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
+        { { [&](xix::drawing_context_t&) -> xix::result_t<>
             {
                 order.push_back(1);
                 return {};
             },
-            [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
+            [&](xix::drawing_context_t&) -> xix::result_t<>
             {
                 order.push_back(2);
-                return std::unexpected(esdeel::error_t{ "custom drawing", "requested failure" });
+                return std::unexpected(xix::error_t{ "custom drawing", "requested failure" });
             },
-            [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
+            [&](xix::drawing_context_t&) -> xix::result_t<>
             {
                 order.push_back(3);
                 return {};
@@ -168,46 +168,46 @@ void test_drawing()
 
     bool executed = false;
     const auto empty = backend->render(
-        { { [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
+        { { [&](xix::drawing_context_t&) -> xix::result_t<>
             {
                 executed = true;
                 return {};
             },
-            esdeel::drawing_operation_t{} } });
+            xix::drawing_operation_t{} } });
     check(
         !empty && empty.error().operation == "render" && !executed,
         "empty operations are rejected before any operations execute");
 
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float infinity = std::numeric_limits<float>::infinity();
-    for (const auto invalid : { esdeel::rectangle_t<float>{ { nan, 0 }, { 1, 1 } },
-                                esdeel::rectangle_t<float>{ { 0, infinity }, { 1, 1 } },
-                                esdeel::rectangle_t<float>{ { 0, 0 }, { -1, 1 } },
-                                esdeel::rectangle_t<float>{ { 0, 0 }, { 1, -1 } },
-                                esdeel::rectangle_t<float>{ { 0, 0 }, { 1, nan } } })
+    for (const auto invalid : { xix::rectangle_t<float>{ { nan, 0 }, { 1, 1 } },
+                                xix::rectangle_t<float>{ { 0, infinity }, { 1, 1 } },
+                                xix::rectangle_t<float>{ { 0, 0 }, { -1, 1 } },
+                                xix::rectangle_t<float>{ { 0, 0 }, { 1, -1 } },
+                                xix::rectangle_t<float>{ { 0, 0 }, { 1, nan } } })
     {
-        const auto result = backend->render({ { esdeel::fill_rectangle(invalid, {}) } });
+        const auto result = backend->render({ { xix::fill_rectangle(invalid, {}) } });
         check(!result && result.error().operation == "fill rectangle", "invalid rectangle geometry is rejected");
-        const auto outline_result = backend->render({ { esdeel::outline_rectangle(invalid, {}) } });
+        const auto outline_result = backend->render({ { xix::outline_rectangle(invalid, {}) } });
         check(
             !outline_result && outline_result.error().operation == "outline rectangle",
             "invalid outline rectangle geometry is rejected");
     }
-    for (const auto point : { esdeel::point_t<float>{ nan, 0 }, esdeel::point_t<float>{ 0, infinity } })
+    for (const auto point : { xix::point_t<float>{ nan, 0 }, xix::point_t<float>{ 0, infinity } })
     {
-        const auto result = backend->render({ { esdeel::draw_point(point, {}) } });
+        const auto result = backend->render({ { xix::draw_point(point, {}) } });
         check(!result && result.error().operation == "draw point", "nonfinite point coordinates are rejected");
     }
-    for (const auto& operation : { esdeel::draw_line({ nan, 0 }, { 1, 1 }, {}),
-                                   esdeel::draw_line({ 0, infinity }, { 1, 1 }, {}),
-                                   esdeel::draw_line({ 0, 0 }, { nan, 1 }, {}),
-                                   esdeel::draw_line({ 0, 0 }, { 1, infinity }, {}) })
+    for (const auto& operation : { xix::draw_line({ nan, 0 }, { 1, 1 }, {}),
+                                   xix::draw_line({ 0, infinity }, { 1, 1 }, {}),
+                                   xix::draw_line({ 0, 0 }, { nan, 1 }, {}),
+                                   xix::draw_line({ 0, 0 }, { 1, infinity }, {}) })
     {
         const auto result = backend->render({ { operation } });
         check(!result && result.error().operation == "draw line", "nonfinite line coordinates are rejected");
     }
     check(
-        backend->render({ { esdeel::clear({}), esdeel::fill_rectangle({ { 0, 0 }, { 0, 0 } }, {}) } }).has_value(),
+        backend->render({ { xix::clear({}), xix::fill_rectangle({ { 0, 0 }, { 0, 0 } }, {}) } }).has_value(),
         "zero-sized rectangles remain valid");
     check(backend->render({}).has_value(), "an empty scene is valid");
 }
@@ -216,10 +216,10 @@ void test_texture_loading()
 {
     struct assets_t
     {
-        esdeel::texture_t texture;
+        xix::texture_t texture;
     };
 
-    const auto path = std::filesystem::temp_directory_path() / "esdeel-test-texture.bmp";
+    const auto path = std::filesystem::temp_directory_path() / "xix-test-texture.bmp";
     const auto path_string = path.string();
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image{ SDL_CreateSurface(4, 2, SDL_PIXELFORMAT_RGBA32),
                                                                        SDL_DestroySurface };
@@ -237,24 +237,24 @@ void test_texture_loading()
         "test texture crop region is filled");
     check(SDL_SaveBMP(image.get(), path_string.c_str()), "test texture image is saved");
 
-    auto source = esdeel::image_source_t::load(path_string);
+    auto source = xix::image_source_t::load(path_string);
     check(source.has_value(), "image source loads without a renderer");
     if (!source)
     {
         return;
     }
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "image source loading does not initialize video");
-    const auto invalid_font_source = esdeel::font_source_t::load(path_string);
+    const auto invalid_font_source = xix::font_source_t::load(path_string);
     check(invalid_font_source.has_value(), "font source loading stores bytes without materializing a font");
     check(std::filesystem::remove(path), "image file can be removed before texture creation");
 
     int load_count = 0;
     int render_count = 0;
-    auto app = esdeel::program_t<model_t, message_t, assets_t>{
+    auto app = xix::program_t<model_t, message_t, assets_t>{
         .initial_model = 0,
-        .to_message = [](const esdeel::event_t& input) -> std::optional<message_t>
+        .to_message = [](const xix::event_t& input) -> std::optional<message_t>
         {
-            if (std::holds_alternative<esdeel::tick_t>(input))
+            if (std::holds_alternative<xix::tick_t>(input))
             {
                 return message_t::advance;
             }
@@ -265,10 +265,10 @@ void test_texture_loading()
             [&](const model_t&, const assets_t& assets)
         {
             ++render_count;
-            return esdeel::scene_t{
-                { esdeel::clear({}),
-                  esdeel::draw_texture(assets.texture, { { 2, 0 }, { 2, 2 } }, { { 0, 0 }, { 2, 2 } }),
-                  [](esdeel::drawing_context_t&) -> esdeel::result_t<>
+            return xix::scene_t{
+                { xix::clear({}),
+                  xix::draw_texture(assets.texture, { { 2, 0 }, { 2, 2 } }, { { 0, 0 }, { 2, 2 } }),
+                  [](xix::drawing_context_t&) -> xix::result_t<>
                   {
                       int count = 0;
                       auto windows = SDL_GetWindows(&count);
@@ -276,32 +276,32 @@ void test_texture_loading()
                       SDL_free(windows);
                       if (!renderer)
                       {
-                          return std::unexpected(esdeel::error_t{ "inspect texture", SDL_GetError() });
+                          return std::unexpected(xix::error_t{ "inspect texture", SDL_GetError() });
                       }
                       std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
                           SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface
                       };
                       if (!pixels)
                       {
-                          return std::unexpected(esdeel::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
+                          return std::unexpected(xix::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
                       }
                       const auto pixel = read_pixel(pixels.get(), { 0, 0 });
                       if (!pixel)
                       {
-                          return std::unexpected(esdeel::error_t{ "SDL_ReadSurfacePixel", SDL_GetError() });
+                          return std::unexpected(xix::error_t{ "SDL_ReadSurfacePixel", SDL_GetError() });
                       }
                       check(compare(*pixel, { 255, 0, 0 }), "selected texture region is drawn to the destination");
                       SDL_Event quit{};
                       quit.type = SDL_EVENT_QUIT;
                       if (!SDL_PushEvent(&quit))
                       {
-                          return std::unexpected(esdeel::error_t{ "SDL_PushEvent", SDL_GetError() });
+                          return std::unexpected(xix::error_t{ "SDL_PushEvent", SDL_GetError() });
                       }
                       return {};
                   } }
             };
         },
-        .load_assets = [&](esdeel::asset_loader_t& loader) -> esdeel::result_t<assets_t>
+        .load_assets = [&](xix::asset_loader_t& loader) -> xix::result_t<assets_t>
         {
             ++load_count;
             auto texture = loader.create_texture(*source);
@@ -315,13 +315,13 @@ void test_texture_loading()
         }
     };
 
-    const auto result = esdeel::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    const auto result = xix::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
     check(result.has_value(), "texture asset program runs successfully");
     check(load_count == 1 && render_count == 1, "assets load once before the view is rendered");
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "texture assets are released before the renderer");
-    std::optional<esdeel::texture_t> retained_texture;
+    std::optional<xix::texture_t> retained_texture;
     {
-        auto backend = esdeel::detail::runtime_t::create({});
+        auto backend = xix::detail::runtime_t::create({});
         check(backend.has_value(), "second renderer can materialize the same source");
         if (backend)
         {
@@ -362,22 +362,22 @@ void test_texture_loading()
     }
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "last texture copy releases the runtime");
 
-    auto failed_load = esdeel::program_t<model_t, message_t, assets_t>{
+    auto failed_load = xix::program_t<model_t, message_t, assets_t>{
         .initial_model = 0,
-        .to_message = [](const esdeel::event_t&) -> std::optional<message_t> { return std::nullopt; },
+        .to_message = [](const xix::event_t&) -> std::optional<message_t> { return std::nullopt; },
         .update = update,
-        .view = [](const model_t&, const assets_t&) { return esdeel::scene_t{}; },
-        .load_assets = [](esdeel::asset_loader_t&) -> esdeel::result_t<assets_t>
+        .view = [](const model_t&, const assets_t&) { return xix::scene_t{}; },
+        .load_assets = [](xix::asset_loader_t&) -> xix::result_t<assets_t>
         {
-            auto image_source = esdeel::image_source_t::load("/path/that/does/not/exist.bmp");
+            auto image_source = xix::image_source_t::load("/path/that/does/not/exist.bmp");
             if (!image_source)
             {
                 return std::unexpected(image_source.error());
             }
-            return std::unexpected(esdeel::error_t{ "test", "Missing image unexpectedly loaded" });
+            return std::unexpected(xix::error_t{ "test", "Missing image unexpectedly loaded" });
         }
     };
-    const auto load_error = esdeel::run(std::move(failed_load));
+    const auto load_error = xix::run(std::move(failed_load));
     check(
         !load_error && load_error.error().operation == "SDL_LoadSurface",
         "asset loading errors are returned to the application caller");
@@ -391,16 +391,16 @@ void test_texture_loading()
 void test_fonts()
 {
     const auto initial_ttf = TTF_WasInit();
-    auto source = esdeel::font_source_t::load(ESDEEL_TEST_FONT);
+    auto source = xix::font_source_t::load(XIX_TEST_FONT);
     check(source.has_value(), "font source loads before SDL_ttf initialization");
     if (!source)
     {
         return;
     }
     check(TTF_WasInit() == initial_ttf, "font source loading does not initialize SDL_ttf");
-    std::optional<esdeel::font_t> retained_font;
+    std::optional<xix::font_t> retained_font;
     {
-        auto backend = esdeel::detail::runtime_t::create({ .extent = { 128, 64 } });
+        auto backend = xix::detail::runtime_t::create({ .extent = { 128, 64 } });
         check(backend.has_value(), "font test runtime is created");
         if (!backend)
         {
@@ -413,11 +413,11 @@ void test_fonts()
             const auto invalid = loader.create_font(*source, point_size);
             check(!invalid && invalid.error().operation == "create font", "invalid font sizes are rejected");
         }
-        const auto missing = esdeel::font_source_t::load("/path/that/does/not/exist.ttf");
+        const auto missing = xix::font_source_t::load("/path/that/does/not/exist.ttf");
         check(!missing && missing.error().operation == "SDL_LoadFile", "missing font source returns the backend error");
         check(TTF_WasInit() == initial_ttf, "failed font loading balances SDL_ttf initialization");
 
-        auto independent_source = esdeel::font_source_t::load(ESDEEL_TEST_FONT);
+        auto independent_source = xix::font_source_t::load(XIX_TEST_FONT);
         check(independent_source.has_value(), "independent font source loads");
         if (!independent_source)
         {
@@ -430,29 +430,29 @@ void test_fonts()
             return;
         }
         retained_font.emplace(std::move(*loaded));
-        independent_source = std::unexpected(esdeel::error_t{ "test", "Release source before drawing" });
+        independent_source = std::unexpected(xix::error_t{ "test", "Release source before drawing" });
         {
             auto larger = loader.create_font(*source, 32);
             check(larger.has_value(), "one font source can materialize another point size");
         }
         check(
-            !backend->render({ esdeel::draw_text(*loaded, "text", { 0, 0 }, {}) }),
+            !backend->render({ xix::draw_text(*loaded, "text", { 0, 0 }, {}) }),
             "drawing with a moved-from font is rejected");
         check(
-            backend->render({ esdeel::draw_text(*retained_font, "", { 0, 0 }, {}) }).has_value(),
+            backend->render({ xix::draw_text(*retained_font, "", { 0, 0 }, {}) }).has_value(),
             "empty text is a valid no-op");
-        for (const auto location : { esdeel::point_t<float>{ std::numeric_limits<float>::quiet_NaN(), 0 },
-                                     esdeel::point_t<float>{ 0, std::numeric_limits<float>::infinity() } })
+        for (const auto location : { xix::point_t<float>{ std::numeric_limits<float>::quiet_NaN(), 0 },
+                                     xix::point_t<float>{ 0, std::numeric_limits<float>::infinity() } })
         {
-            const auto invalid = backend->render({ esdeel::draw_text(*retained_font, "text", location, {}) });
+            const auto invalid = backend->render({ xix::draw_text(*retained_font, "text", location, {}) });
             check(!invalid && invalid.error().operation == "draw text", "nonfinite text locations are rejected");
         }
 
         const std::string expected_text = "Hello \xc3\xa9";
         std::string captured_text = expected_text;
-        auto operation = esdeel::draw_text(*retained_font, captured_text, { 4, 3 }, { 200, 100, 50, 128 });
+        auto operation = xix::draw_text(*retained_font, captured_text, { 4, 3 }, { 200, 100, 50, 128 });
         captured_text = "changed";
-        std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)> reference_font{ TTF_OpenFont(ESDEEL_TEST_FONT, 20),
+        std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)> reference_font{ TTF_OpenFont(XIX_TEST_FONT, 20),
                                                                             TTF_CloseFont };
         check(static_cast<bool>(reference_font), "reference font opens");
         if (!reference_font)
@@ -470,9 +470,9 @@ void test_fonts()
         }
         bool inspected = false;
         const auto result = backend->render(
-            { esdeel::clear({ 0, 0, 0 }),
+            { xix::clear({ 0, 0, 0 }),
               operation,
-              [&](esdeel::drawing_context_t&) -> esdeel::result_t<>
+              [&](xix::drawing_context_t&) -> xix::result_t<>
               {
                   int count{};
                   auto windows = SDL_GetWindows(&count);
@@ -480,14 +480,14 @@ void test_fonts()
                   SDL_free(windows);
                   if (!renderer)
                   {
-                      return std::unexpected(esdeel::error_t{ "inspect text", SDL_GetError() });
+                      return std::unexpected(xix::error_t{ "inspect text", SDL_GetError() });
                   }
                   std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
                       SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface
                   };
                   if (!pixels)
                   {
-                      return std::unexpected(esdeel::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
+                      return std::unexpected(xix::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
                   }
                   int visible_pixels{};
                   bool matches = true;
@@ -499,7 +499,7 @@ void test_fonts()
                           const auto actual = read_pixel(pixels.get(), { x + 4, y + 3 });
                           if (!expected || !actual)
                           {
-                              return std::unexpected(esdeel::error_t{ "SDL_ReadSurfacePixel", SDL_GetError() });
+                              return std::unexpected(xix::error_t{ "SDL_ReadSurfacePixel", SDL_GetError() });
                           }
                           const auto blend = [&](Uint8 channel) -> Uint8
                           { return static_cast<Uint8>(static_cast<unsigned>(channel) * expected->alpha / 255); };
@@ -525,7 +525,7 @@ void test_fonts()
     check(TTF_WasInit() == initial_ttf, "last font handle releases its SDL_ttf reference");
 
     {
-        auto backend = esdeel::detail::runtime_t::create({});
+        auto backend = xix::detail::runtime_t::create({});
         if (backend)
         {
             auto loader = backend->make_asset_loader();
@@ -543,25 +543,25 @@ void test_fonts()
     int load_count{};
     int render_count{};
     auto base = make_program();
-    auto app = esdeel::program_t<model_t, message_t, esdeel::font_t>{
+    auto app = xix::program_t<model_t, message_t, xix::font_t>{
         .initial_model = 0,
         .to_message = base.to_message,
         .update = update,
         .view =
-            [&](const model_t&, const esdeel::font_t& font)
+            [&](const model_t&, const xix::font_t& font)
         {
             ++render_count;
-            return esdeel::scene_t{ esdeel::clear({}), esdeel::draw_text(font, "counter", { 0, 0 }, { 255, 255, 255 }) };
+            return xix::scene_t{ xix::clear({}), xix::draw_text(font, "counter", { 0, 0 }, { 255, 255, 255 }) };
         },
         .load_assets =
-            [&](esdeel::asset_loader_t& loader)
+            [&](xix::asset_loader_t& loader)
         {
             ++load_count;
             return loader.create_font(*source, 20);
         }
     };
     check(TTF_Init(), "external SDL_ttf initialization succeeds");
-    const auto run_result = esdeel::run(app, { .frame_interval = std::chrono::milliseconds{ 0 } });
+    const auto run_result = xix::run(app, { .frame_interval = std::chrono::milliseconds{ 0 } });
     check(
         run_result.has_value() && load_count == 1 && render_count == 2,
         "font assets load once and are available to each view");
@@ -569,11 +569,11 @@ void test_fonts()
     TTF_Quit();
 
     app.view
-        = [](const model_t&, const esdeel::font_t&) -> esdeel::scene_t { throw std::runtime_error("font view exception"); };
+        = [](const model_t&, const xix::font_t&) -> xix::scene_t { throw std::runtime_error("font view exception"); };
     bool caught = false;
     try
     {
-        std::ignore = esdeel::run(std::move(app));
+        std::ignore = xix::run(std::move(app));
     }
     catch (const std::runtime_error& error)
     {
@@ -584,16 +584,16 @@ void test_fonts()
         "callback exceptions propagate while font assets and application resources are released");
 
     auto failed = make_program();
-    failed.load_assets = [](esdeel::asset_loader_t&) -> esdeel::result_t<std::monostate>
+    failed.load_assets = [](xix::asset_loader_t&) -> xix::result_t<std::monostate>
     {
-        auto font = esdeel::font_source_t::load("/path/that/does/not/exist.ttf");
+        auto font = xix::font_source_t::load("/path/that/does/not/exist.ttf");
         if (!font)
         {
             return std::unexpected(font.error());
         }
         return std::monostate{};
     };
-    const auto failure = esdeel::run(std::move(failed));
+    const auto failure = xix::run(std::move(failed));
     check(
         !failure && failure.error().operation == "SDL_LoadFile",
         "font loading failure propagates through run to application code");
@@ -618,14 +618,14 @@ int main()
 
     auto missing = make_program();
     missing.update = {};
-    const auto missing_result = esdeel::run(std::move(missing));
+    const auto missing_result = xix::run(std::move(missing));
     check(!missing_result && missing_result.error().operation == "run", "missing callbacks produce an explicit error");
 
-    const auto invalid_window = esdeel::run(make_program(), { .extent = { 0, 600 } });
+    const auto invalid_window = xix::run(make_program(), { .extent = { 0, 600 } });
     check(
         !invalid_window && invalid_window.error().operation == "create window",
         "invalid dimensions produce an explicit error");
-    const auto invalid_interval = esdeel::run(make_program(), { .frame_interval = std::chrono::milliseconds{ -1 } });
+    const auto invalid_interval = xix::run(make_program(), { .frame_interval = std::chrono::milliseconds{ -1 } });
     check(!invalid_interval, "negative frame interval is rejected");
 
     int renders = 0;
@@ -635,7 +635,7 @@ int main()
         ++renders;
         return view(model, {});
     };
-    const auto result = esdeel::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    const auto result = xix::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
     if (!result)
     {
         std::cerr << result.error().operation << ": " << result.error().message << '\n';
@@ -647,14 +647,14 @@ int main()
     bool saw_quit = false;
     int event_renders = 0;
     auto events = make_program();
-    events.to_message = [&](const esdeel::event_t& input) -> std::optional<message_t>
+    events.to_message = [&](const xix::event_t& input) -> std::optional<message_t>
     {
-        if (const auto* key = std::get_if<esdeel::key_changed_t>(&input))
+        if (const auto* key = std::get_if<xix::key_changed_t>(&input))
         {
             saw_key = key->keycode == 'x' && key->pressed && !key->repeat;
             return message_t::advance;
         }
-        if (std::holds_alternative<esdeel::quit_requested_t>(input))
+        if (std::holds_alternative<xix::quit_requested_t>(input))
         {
             saw_quit = true;
         }
@@ -673,7 +673,7 @@ int main()
         check(SDL_PushEvent(&quit), "quit event is queued");
         return view(model, {});
     };
-    const auto event_result = esdeel::run(std::move(events), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    const auto event_result = xix::run(std::move(events), { .frame_interval = std::chrono::milliseconds{ 0 } });
     check(
         event_result.has_value() && saw_key && saw_quit && event_renders == 1,
         "SDL input is normalized and unmapped quit still terminates");
@@ -681,11 +681,11 @@ int main()
     auto invalid_scene = make_program();
     invalid_scene.view = [](model_t, const std::monostate&)
     {
-        return esdeel::scene_t{
-            { esdeel::clear({}), esdeel::fill_rectangle({ { 0, 0 }, { std::numeric_limits<float>::quiet_NaN(), 1 } }, {}) }
+        return xix::scene_t{
+            { xix::clear({}), xix::fill_rectangle({ { 0, 0 }, { std::numeric_limits<float>::quiet_NaN(), 1 } }, {}) }
         };
     };
-    const auto invalid_render = esdeel::run(std::move(invalid_scene));
+    const auto invalid_render = xix::run(std::move(invalid_scene));
     check(
         !invalid_render && invalid_render.error().operation == "fill rectangle",
         "nonfinite geometry produces an explicit render error");
@@ -694,13 +694,13 @@ int main()
     auto throwing = make_program();
     throwing.view = [](model_t, const std::monostate&)
     {
-        return esdeel::scene_t{ { [](esdeel::drawing_context_t&) -> esdeel::result_t<>
+        return xix::scene_t{ { [](xix::drawing_context_t&) -> xix::result_t<>
                                   { throw std::runtime_error("drawing exception"); } } };
     };
     bool caught = false;
     try
     {
-        std::ignore = esdeel::run(std::move(throwing));
+        std::ignore = xix::run(std::move(throwing));
     }
     catch (const std::runtime_error& error)
     {
@@ -709,7 +709,7 @@ int main()
     check(caught && SDL_WasInit(SDL_INIT_VIDEO) == 0, "drawing exceptions propagate while SDL resources are released");
 
     check(SDL_InitSubSystem(SDL_INIT_VIDEO), "external SDL initialization succeeds");
-    const auto second_run = esdeel::run(make_program(), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    const auto second_run = xix::run(make_program(), { .frame_interval = std::chrono::milliseconds{ 0 } });
     check(second_run.has_value(), "runtime can be created again");
     check(SDL_WasInit(SDL_INIT_VIDEO) != 0, "runtime preserves an external SDL video reference");
     SDL_QuitSubSystem(SDL_INIT_VIDEO);

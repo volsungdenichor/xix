@@ -1,4 +1,4 @@
-# esdeel
+# xix
 
 A small C++23 library for Elm-like SDL 3.4 applications. This is a starter
 architecture, not a complete Elm runtime.
@@ -12,11 +12,11 @@ architecture, not a complete Elm runtime.
   optionally requesting termination.
 - `view(const Model&, const Assets&)` returns a `scene_t` containing ordered drawing operations.
 - `run(program, window_options)` owns the SDL window, renderer, event loop,
-  and resource cleanup. It returns `std::expected<void, esdeel::error_t>`.
+  and resource cleanup. It returns `std::expected<void, xix::error_t>`.
 
 Keep update and view pure: SDL side effects belong to the runtime. Public
 headers do not require SDL headers. See [the counter example](examples/counter.cpp)
-for a complete program using `<esdeel/esdeel.hpp>`.
+for a complete program using `<xix/xix.hpp>`.
 
 `Assets` is a third `program_t` template parameter, defaulting to
 `std::monostate`. A `load_assets(asset_loader_t&)` callback can load assets
@@ -32,8 +32,8 @@ values; ordinary character keys use their character values. Unmapped SDL events
 are ignored. Quit/window-close requests are delivered to `to_message` and then
 always terminate the loop. Callback exceptions propagate while RAII cleans up.
 
-Call `run` on the main thread, with only one esdeel runtime active at a time.
-esdeel balances its SDL video initialization reference without globally calling
+Call `run` on the main thread, with only one xix runtime active at a time.
+xix balances its SDL video initialization reference without globally calling
 `SDL_Quit`, so existing SDL initialization remains intact. The default minimum
 frame interval is 16 ms (roughly a 60 Hz cap); ticks report actual elapsed time.
 There is no command/effect system or subscription API yet.
@@ -48,16 +48,16 @@ with `clear(color)` unless every pixel will be overwritten. SDL does not
 guarantee preservation of the previous frame's backbuffer after presentation.
 
 ```cpp
-esdeel::scene_t view(const model_t& model, const std::monostate&)
+xix::scene_t view(const model_t& model, const std::monostate&)
 {
     return { .operations = {
-        esdeel::clear({ 24, 28, 36 }),
-        esdeel::fill_rectangle({
+        xix::clear({ 24, 28, 36 }),
+        xix::fill_rectangle({
             { model.x, model.y }, { 60, 60 }, { 80, 180, 240 }
         }),
-        esdeel::outline_rectangle({ { 10, 10 }, { 80, 40 } }, { 255, 255, 255 }),
-        esdeel::draw_point({ 50, 50 }, { 255, 100, 100 }),
-        esdeel::draw_line({ 0, 0 }, { 100, 100 }, { 255, 255, 255 })
+        xix::outline_rectangle({ { 10, 10 }, { 80, 40 } }, { 255, 255, 255 }),
+        xix::draw_point({ 50, 50 }, { 255, 100, 100 }),
+        xix::draw_line({ 0, 0 }, { 100, 100 }, { 255, 255, 255 })
     } };
 }
 ```
@@ -67,10 +67,10 @@ the context's drawing methods without
 modifying the runtime:
 
 ```cpp
-esdeel::drawing_operation_t marker(esdeel::point_t<float> position)
+xix::drawing_operation_t marker(xix::point_t<float> position)
 {
-    return [position](esdeel::drawing_context_t& context)
-        -> std::expected<void, esdeel::error_t>
+    return [position](xix::drawing_context_t& context)
+        -> std::expected<void, xix::error_t>
     {
         return context.fill_rectangle({ position, { 8, 8 }, { 255, 100, 100 } });
     };
@@ -83,8 +83,8 @@ Load source objects before constructing the program, without creating a window
 or initializing SDL_ttf:
 
 ```cpp
-auto image = esdeel::image_source_t::load("assets/image.png");
-auto font = esdeel::font_source_t::load("assets/font.ttf");
+auto image = xix::image_source_t::load("assets/image.png");
+auto font = xix::font_source_t::load("assets/font.ttf");
 // Handle each source-loading error before capturing the successful sources.
 ```
 
@@ -107,7 +107,7 @@ source region in pixel coordinates with
 `draw_texture(texture, source, destination)`. Source regions must be within
 the texture bounds. SDL types stay private to the implementation. SDL 3.4's
 built-in loader accepts BMP and PNG images; other formats require an
-image-loading library outside esdeel. Texture handles retain their renderer and
+image-loading library outside xix. Texture handles retain their renderer and
 window until the last copy is released, even after `run` returns. Release them
 on the main thread.
 
@@ -121,7 +121,7 @@ SDL_ttf and FreeType, without exposing either library's types publicly.
 
 ```cpp
 // In view(model, assets):
-scene.push_back(esdeel::draw_text(
+scene.push_back(xix::draw_text(
     assets.font, "Count: " + std::to_string(model.count),
     { 20, 20 }, { 255, 255, 255 }));
 ```
@@ -151,7 +151,7 @@ The application chooses names and builds sequences appropriate to its assets:
 
 ```cpp
 using namespace std::chrono_literals;
-esdeel::sprite_animation_t animation;
+xix::sprite_animation_t animation;
 // Check each result; registration does not start playback.
 animation.register_animation("walk.south", {
     { { { 0, 0 }, { 48, 48 } }, 100ms },
@@ -166,7 +166,7 @@ animation.play("walk.south");
 // In view, check the result before drawing:
 auto source = animation.source_rectangle();
 if (source) {
-    scene.push_back(esdeel::draw_texture(
+    scene.push_back(xix::draw_texture(
         assets.sprites, *source, { { 350, 100 }, { 48, 48 } }));
 } else {
     // Handle source.error().
@@ -190,7 +190,7 @@ The counter example builds eight named walking sequences from the rows of
 Arrow keys select directions; holding two perpendicular arrows selects a diagonal.
 Opposite keys cancel on their axis, and releasing all keys retains the last facing.
 The sprite animates continuously in place; the original counter controls remain.
-Pass FPS as an optional argument, e.g. `esdeel_counter 12` (default: 10 FPS).
+Pass FPS as an optional argument, e.g. `xix_counter 12` (default: 10 FPS).
 The example also needs its existing Lenna image and DejaVu font files.
 
 The context borrows the runtime's renderer and is neither copyable nor movable.
@@ -226,15 +226,15 @@ and FreeType development files, e.g. `libfreetype-dev` on Debian/Ubuntu):
 cmake --preset dev-fetch
 cmake --build --preset dev-fetch -j
 ctest --preset dev-fetch
-./build/dev-fetch/examples/esdeel_counter
+./build/dev-fetch/examples/xix_counter
 ```
 
 Space adds a square, Backspace removes one, and Escape exits.
-`ESDEEL_FETCH_SDL_TTF` can also fetch SDL_ttf independently of SDL3. Fetched
+`XIX_FETCH_SDL_TTF` can also fetch SDL_ttf independently of SDL3. Fetched
 SDL_ttf uses installed FreeType and discovers optional HarfBuzz and plutosvg.
 Tests use SDL's dummy video driver and software renderer; no display is needed.
 Text tests discover DejaVu Sans or Arial; on other systems configure
-`-DESDEEL_TEST_FONT=/path/to/font.ttf` with an installed TrueType font.
+`-DXIX_TEST_FONT=/path/to/font.ttf` with an installed TrueType font.
 Building SDL on Linux still normally requires X11 or Wayland development
 libraries; see [SDL's dependency list](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies).
 For headless-only validation without those libraries, configure with
@@ -246,8 +246,8 @@ suitable for the interactive desktop example.
 As a subdirectory:
 
 ```cmake
-add_subdirectory(path/to/esdeel)
-target_link_libraries(my_app PRIVATE esdeel::esdeel)
+add_subdirectory(path/to/xix)
+target_link_libraries(my_app PRIVATE xix::xix)
 ```
 
 Or install and use the exported package:
@@ -257,22 +257,22 @@ cmake --install build/dev --prefix "$PWD/install"
 ```
 
 ```cmake
-find_package(esdeel 0.1 CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE esdeel::esdeel)
+find_package(xix 0.1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE xix::xix)
 ```
 
 The installed package also requires a discoverable SDL3 CMake package.
 When downloading SDL, installation of its development artifacts defaults on.
 If you disable `SDL_INSTALL`, provide a separate installed SDL3 package for
 downstream consumers.
-`ESDEEL_BUILD_EXAMPLES` defaults on only for standalone builds. Tests use CTest's
+`XIX_BUILD_EXAMPLES` defaults on only for standalone builds. Tests use CTest's
 `BUILD_TESTING` option and are added only for standalone builds.
 
 ## Layout
 
 ```text
 cmake/           Installed package configuration
-include/esdeel/  Public API and internal runtime declarations
+include/xix/  Public API and internal runtime declarations
 src/            SDL implementation
 examples/       Counter application
 tests/          Pure-function and headless runtime checks

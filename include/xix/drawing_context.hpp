@@ -1,11 +1,11 @@
 #pragma once
 
-#include <esdeel/assets.hpp>
-#include <esdeel/types.hpp>
+#include <xix/assets.hpp>
+#include <xix/types.hpp>
 #include <string>
 #include <utility>
 
-namespace esdeel
+namespace xix
 {
 namespace detail
 {
@@ -80,4 +80,4 @@ inline auto draw_texture(texture_t texture, rectangle_t<float> source, rectangle
     { return context.draw_texture(texture, source, destination); };
 }
 
-}  // namespace esdeel
+}  // namespace xix

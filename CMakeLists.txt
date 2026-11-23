@@ -1,15 +1,15 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(esdeel VERSION 0.1.0 DESCRIPTION "An Elm-like C++23 wrapper over SDL3" LANGUAGES CXX)
+project(xix VERSION 0.1.0 DESCRIPTION "An Elm-like C++23 wrapper over SDL3" LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CTest)
 
-option(ESDEEL_FETCH_SDL "Download SDL 3.4.0 instead of using an installed package" OFF)
-option(ESDEEL_FETCH_SDL_TTF "Download SDL_ttf 3.2.2 instead of using an installed package" ${ESDEEL_FETCH_SDL})
-option(ESDEEL_BUILD_EXAMPLES "Build the esdeel examples" ${PROJECT_IS_TOP_LEVEL})
+option(XIX_FETCH_SDL "Download SDL 3.4.0 instead of using an installed package" OFF)
+option(XIX_FETCH_SDL_TTF "Download SDL_ttf 3.2.2 instead of using an installed package" ${XIX_FETCH_SDL})
+option(XIX_BUILD_EXAMPLES "Build the xix examples" ${PROJECT_IS_TOP_LEVEL})
 
-if(ESDEEL_FETCH_SDL)
+if(XIX_FETCH_SDL)
     include(FetchContent)
     set(SDL_TESTS OFF CACHE BOOL "" FORCE)
     set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
@@ -24,7 +24,7 @@ else()
     find_package(SDL3 3.4...<4.0 CONFIG REQUIRED)
 endif()
 
-if(ESDEEL_FETCH_SDL_TTF)
+if(XIX_FETCH_SDL_TTF)
     include(FetchContent)
     set(SDLTTF_SAMPLES OFF CACHE BOOL "Build SDL_ttf examples")
     set(SDLTTF_INSTALL ON CACHE BOOL "Install fetched SDL_ttf development files")
@@ -39,22 +39,22 @@ else()
     find_package(SDL3_ttf 3.2...<4.0 CONFIG REQUIRED)
 endif()
 
-add_library(esdeel src/runtime.cpp)
-add_library(esdeel::esdeel ALIAS esdeel)
-target_compile_features(esdeel PUBLIC cxx_std_23)
-set_target_properties(esdeel PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(esdeel PUBLIC
+add_library(xix src/runtime.cpp)
+add_library(xix::xix ALIAS xix)
+target_compile_features(xix PUBLIC cxx_std_23)
+set_target_properties(xix PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(xix PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_link_libraries(esdeel PRIVATE
+target_link_libraries(xix PRIVATE
     $<BUILD_INTERFACE:SDL3::SDL3>
     $<INSTALL_INTERFACE:SDL3::SDL3>
     $<BUILD_INTERFACE:SDL3_ttf::SDL3_ttf>
     $<INSTALL_INTERFACE:SDL3_ttf::SDL3_ttf>
 )
 
-if(ESDEEL_BUILD_EXAMPLES)
+if(XIX_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
@@ -63,26 +63,26 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
 endif()
 
 include(CMakePackageConfigHelpers)
-configure_package_config_file(cmake/esdeelConfig.cmake.in
-    "${CMAKE_CURRENT_BINARY_DIR}/esdeelConfig.cmake"
-    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/esdeel"
+configure_package_config_file(cmake/xixConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/xixConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xix"
 )
 write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/esdeelConfigVersion.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/xixConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
-install(TARGETS esdeel EXPORT esdeelTargets
+install(TARGETS xix EXPORT xixTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(EXPORT esdeelTargets NAMESPACE esdeel::
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/esdeel"
+install(EXPORT xixTargets NAMESPACE xix::
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xix"
 )
 install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/esdeelConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/esdeelConfigVersion.cmake"
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/esdeel"
+    "${CMAKE_CURRENT_BINARY_DIR}/xixConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/xixConfigVersion.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xix"
 )

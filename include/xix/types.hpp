@@ -9,7 +9,7 @@
 #include <variant>
 #include <vector>
 
-namespace esdeel
+namespace xix
 {
 
 struct error_t
@@ -102,7 +102,7 @@ using event_t = std::variant<quit_requested_t, key_changed_t, pointer_moved_t, w
 
 struct window_options_t
 {
-    std::string title{ "esdeel" };
+    std::string title{ "xix" };
     extent_t<int> extent{ 800, 600 };
     bool resizable{ true };
     std::chrono::milliseconds frame_interval{ 16 };
@@ -115,4 +115,4 @@ struct transition_t
     bool quit{ false };
 };
 
-}  // namespace esdeel
+}  // namespace xix

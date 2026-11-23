@@ -1,11 +1,11 @@
 #pragma once
 
-#include <esdeel/assets.hpp>
-#include <esdeel/types.hpp>
+#include <xix/assets.hpp>
+#include <xix/types.hpp>
 #include <memory>
 #include <optional>
 
-namespace esdeel::detail
+namespace xix::detail
 {
 
 class runtime_t
@@ -24,7 +24,7 @@ public:
     auto render(const scene_t& frame) -> result_t<>;
 
 private:
-    friend class esdeel::asset_loader_t;
+    friend class xix::asset_loader_t;
     struct implementation_t;
     explicit runtime_t(std::shared_ptr<implementation_t> impl);
     auto create_texture(const image_source_t& source) -> result_t<texture_t>;
@@ -32,4 +32,4 @@ private:
     std::shared_ptr<implementation_t> impl_;
 };
 
-}  // namespace esdeel::detail
+}  // namespace xix::detail
