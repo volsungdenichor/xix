@@ -132,9 +132,9 @@ struct update_t
         const int y = static_cast<int>(model.down) - static_cast<int>(model.up);
         if (x != 0 || y != 0)
         {
-            constexpr std::string_view directions[3][3]{ { "walk.northwest", "walk.north", "walk.northeast" },
+            constexpr std::string_view directions[3][3]{ { "walk.west", "walk.north", "walk.east" },
                                                          { "walk.west", "walk.south", "walk.east" },
-                                                         { "walk.southwest", "walk.south", "walk.southeast" } };
+                                                         { "walk.west", "walk.south", "walk.east" } };
             if (auto result = model.animation.play(directions[y + 1][x + 1]); !result)
             {
                 throw std::runtime_error(result.error().operation + ": " + result.error().message);
@@ -174,7 +174,7 @@ auto create_assets(
     const auto extent = sprites->extent();
     if (extent.width != expected_sheet_extent.width || extent.height != expected_sheet_extent.height)
     {
-        return xix::error({ "load spritesheet", "Expected four 48x48 frames in each of eight direction rows" });
+        return xix::error({ "load spritesheet", "Expected four 32x32 frames in each of four direction rows" });
     }
     return assets_t{ std::move(*texture), std::move(*font), std::move(*sprites) };
 }
@@ -191,7 +191,7 @@ auto view(const model_t& model, const assets_t& assets) -> xix::scene_t
     {
         throw std::runtime_error(source.error().operation + ": " + source.error().message);
     }
-    scene.push_back(xix::draw_texture(assets.sprites, *source, { { 350, 100 }, { 48, 48 } }));
+    scene.push_back(xix::draw_texture(assets.sprites, *source, { { 10, 10 }, { 128, 128 } }));
     for (auto item : std::views::iota(0, model.count)
                          | std::views::transform(
                              [](int i)
@@ -217,18 +217,17 @@ auto make_walk_animations(double frames_per_second) -> xix::result_t<xix::sprite
     {
         return xix::error({ "create walk animations", "Frame rate must be finite and positive" });
     }
-    constexpr std::string_view names[]{ "walk.south", "walk.southwest", "walk.west", "walk.northwest",
-                                        "walk.north", "walk.northeast", "walk.east", "walk.southeast" };
+    constexpr std::string_view names[]{ "walk.south", "walk.east", "walk.north", "walk.west" };
     const auto duration = std::chrono::duration<double>{ 1.0 / frames_per_second };
     xix::sprite_animation_t animation;
-    for (int row = 0; row < 8; ++row)
+    for (int row = 0; row < 4; ++row)
     {
         if (auto result = animation.register_animation(
                 std::string{ names[row] },
                 std::views::iota(0, 4)
                     | std::views::transform(
                         [&](int column)
-                        { return xix::sprite_frame_t{ { { column * 48.0F, row * 48.0F }, { 48, 48 } }, duration }; })
+                        { return xix::sprite_frame_t{ { { column * 32.0F, row * 32.0F }, { 32, 32 } }, duration }; })
                     | std::ranges::to<std::vector>());
             !result)
         {
@@ -268,7 +267,7 @@ int main(int argc, char** argv)
         std::cerr << animation.error() << '\n';
         return 1;
     }
-    auto sprites = xix::image_source_t::load("/home/krzysiek/Anim.bmp");
+    auto sprites = xix::image_source_t::load("/home/krzysiek/walk.png");
     if (!sprites)
     {
         std::cerr << sprites.error() << '\n';
@@ -292,7 +291,7 @@ int main(int argc, char** argv)
         .update = update,
         .view = view,
         .load_assets = [image = std::move(*image), font = std::move(*font), sprites = std::move(*sprites)](
-                           xix::asset_loader_t& loader) { return create_assets(loader, image, font, sprites, { 192, 384 }); }
+                           xix::asset_loader_t& loader) { return create_assets(loader, image, font, sprites, { 128, 128 }); }
     };
     const auto result
         = xix::run(std::move(app), { .title = "xix counter: Arrows direction / Space + / Backspace - / Escape quit" });

@@ -250,9 +250,8 @@ auto drawing_context_t::draw_text(const font_t& font, const std::string& text, p
     {
         return error(sdl_error("TTF_RenderText_Blended"));
     }
-    sdl_ptr<SDL_Texture, SDL_DestroyTexture> texture{
-        SDL_CreateTextureFromSurface(impl_->renderer, surface.get()), SDL_DestroyTexture
-    };
+    sdl_ptr<SDL_Texture, SDL_DestroyTexture> texture{ SDL_CreateTextureFromSurface(impl_->renderer, surface.get()),
+                                                      SDL_DestroyTexture };
     if (!texture)
     {
         return error(sdl_error("SDL_CreateTextureFromSurface"));
@@ -357,6 +356,10 @@ auto runtime_t::create_texture(const image_source_t& source) -> result_t<texture
     if (!native_texture)
     {
         return error(sdl_error("SDL_CreateTextureFromSurface"));
+    }
+    if (!SDL_SetTextureScaleMode(native_texture.get(), SDL_SCALEMODE_NEAREST))
+    {
+        return error(sdl_error("SDL_SetTextureScaleMode"));
     }
 
     extent_t<float> extent{};
