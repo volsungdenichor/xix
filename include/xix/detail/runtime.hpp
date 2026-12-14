@@ -20,7 +20,10 @@ public:
     ~runtime_t();
 
     auto make_asset_loader() -> asset_loader_t;
-    auto poll_event() -> std::optional<event_t>;
+    auto poll_event() -> result_t<std::optional<event_t>>;
+    auto set_text_input(bool enabled) -> result_t<>;
+    auto is_resumed() -> bool;
+    auto is_backgrounded() const -> bool;
     auto render(const scene_t& frame) -> result_t<>;
 
 private:

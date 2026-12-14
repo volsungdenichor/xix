@@ -6,8 +6,10 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
+#include <atomic>
 #include <cassert>
 #include <cmath>
+#include <string_view>
 #include <utility>
 
 namespace xix
@@ -83,6 +85,11 @@ auto contains(const rectangle_t<float>& outer, const rectangle_t<float>& inner) 
 }
 
 }  // namespace
+
+auto current_platform() -> platform_t
+{
+    return std::string_view{ SDL_GetPlatform() } == "Android" ? platform_t::android : platform_t::desktop;
+}
 
 struct drawing_context_t::implementation_t
 {
@@ -313,11 +320,34 @@ namespace detail
 struct runtime_t::implementation_t
 {
     bool initialized{ false };
+    bool watching_events{ false };
+    bool send_safe_area{ current_platform() == platform_t::android };
+    std::atomic<bool> resumed{ false };
+    std::atomic<bool> backgrounded{ false };
     SDL_Window* window{};
     SDL_Renderer* renderer{};
 
+    static auto SDLCALL watch_event(void* userdata, SDL_Event* event) -> bool
+    {
+        auto* state = static_cast<implementation_t*>(userdata);
+        if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND)
+        {
+            state->backgrounded.store(true);
+        }
+        else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND)
+        {
+            state->resumed.store(true);
+            state->backgrounded.store(false);
+        }
+        return true;
+    }
+
     ~implementation_t()
     {
+        if (watching_events)
+        {
+            SDL_RemoveEventWatch(watch_event, this);
+        }
         if (renderer)
         {
             SDL_DestroyRenderer(renderer);
@@ -335,8 +365,22 @@ struct runtime_t::implementation_t
 
 runtime_t::runtime_t(std::shared_ptr<implementation_t> state) : impl_(std::move(state)) { }
 runtime_t::runtime_t(runtime_t&&) noexcept = default;
-runtime_t& runtime_t::operator=(runtime_t&&) noexcept = default;
-runtime_t::~runtime_t() = default;
+runtime_t& runtime_t::operator=(runtime_t&& other) noexcept
+{
+    if (this != &other)
+    {
+        runtime_t old{ std::move(*this) };
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
+runtime_t::~runtime_t()
+{
+    if (impl_ && impl_->window && SDL_TextInputActive(impl_->window) && !SDL_StopTextInput(impl_->window))
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_StopTextInput: %s", SDL_GetError());
+    }
+}
 
 auto runtime_t::make_asset_loader() -> asset_loader_t
 {
@@ -418,6 +462,11 @@ auto runtime_t::create(const window_options_t& options) -> result_t<runtime_t>
         return error(sdl_error("SDL_InitSubSystem"));
     }
     state->initialized = true;
+    if (!SDL_AddEventWatch(implementation_t::watch_event, state.get()))
+    {
+        return error(sdl_error("SDL_AddEventWatch"));
+    }
+    state->watching_events = true;
 
     const SDL_WindowFlags flags = options.resizable ? SDL_WINDOW_RESIZABLE : 0;
     state->window = SDL_CreateWindow(options.title.c_str(), options.extent.width, options.extent.height, flags);
@@ -434,26 +483,155 @@ auto runtime_t::create(const window_options_t& options) -> result_t<runtime_t>
     {
         return error(sdl_error("SDL_SetRenderDrawBlendMode"));
     }
+    if (options.text_input && !SDL_StartTextInput(state->window))
+    {
+        return error(sdl_error("SDL_StartTextInput"));
+    }
     return runtime_t{ std::move(state) };
 }
 
-auto runtime_t::poll_event() -> std::optional<event_t>
+auto runtime_t::set_text_input(bool enabled) -> result_t<>
 {
-    SDL_Event input;
-    while (SDL_PollEvent(&input))
+    if (SDL_TextInputActive(impl_->window) == enabled)
     {
+        return {};
+    }
+    if (enabled ? !SDL_StartTextInput(impl_->window) : !SDL_StopTextInput(impl_->window))
+    {
+        return error(sdl_error(enabled ? "SDL_StartTextInput" : "SDL_StopTextInput"));
+    }
+    return {};
+}
+
+auto runtime_t::poll_event() -> result_t<std::optional<event_t>>
+{
+    while (true)
+    {
+        if (impl_->send_safe_area)
+        {
+            SDL_Rect area{};
+            int width{}, height{}, output_width{}, output_height{};
+            if (!SDL_GetWindowSafeArea(impl_->window, &area))
+            {
+                return error(sdl_error("SDL_GetWindowSafeArea"));
+            }
+            if (!SDL_GetWindowSize(impl_->window, &width, &height))
+            {
+                return error(sdl_error("SDL_GetWindowSize"));
+            }
+            if (!SDL_GetRenderOutputSize(impl_->renderer, &output_width, &output_height))
+            {
+                return error(sdl_error("SDL_GetRenderOutputSize"));
+            }
+            if (width <= 0 || height <= 0)
+            {
+                return error(error_t{ "window safe area", "Window dimensions must be positive" });
+            }
+            const auto scale_x = static_cast<float>(output_width) / static_cast<float>(width);
+            const auto scale_y = static_cast<float>(output_height) / static_cast<float>(height);
+            impl_->send_safe_area = false;
+            return std::optional<event_t>{ window_safe_area_t{
+                { { area.x * scale_x, area.y * scale_y }, { area.w * scale_x, area.h * scale_y } },
+                { static_cast<float>(output_width), static_cast<float>(output_height) } } };
+        }
+        SDL_Event input;
+        if (!SDL_PollEvent(&input))
+        {
+            return std::optional<event_t>{};
+        }
         switch (input.type)
         {
             case SDL_EVENT_QUIT:
-            case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return quit_requested_t{};
+            case SDL_EVENT_TERMINATING:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return std::optional<event_t>{ quit_requested_t{} };
             case SDL_EVENT_KEY_DOWN:
-            case SDL_EVENT_KEY_UP: return key_changed_t{ input.key.key, input.key.down, input.key.repeat };
-            case SDL_EVENT_MOUSE_MOTION: return pointer_moved_t{ { input.motion.x, input.motion.y } };
-            case SDL_EVENT_WINDOW_RESIZED: return window_resized_t{ input.window.data1, input.window.data2 };
+            case SDL_EVENT_KEY_UP:
+                return std::optional<event_t>{ key_changed_t{ input.key.key, input.key.down, input.key.repeat } };
+            case SDL_EVENT_MOUSE_MOTION:
+                return std::optional<event_t>{ pointer_moved_t{ { input.motion.x, input.motion.y } } };
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (input.button.windowID == SDL_GetWindowID(impl_->window))
+                {
+                    return std::optional<event_t>{ pointer_button_changed_t{
+                        input.button.button, input.button.down, input.button.clicks, { input.button.x, input.button.y } } };
+                }
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                if (input.wheel.windowID == SDL_GetWindowID(impl_->window))
+                {
+                    const float direction = input.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
+                    return std::optional<event_t>{ pointer_scrolled_t{
+                        { direction * input.wheel.x, direction * input.wheel.y },
+                        { input.wheel.mouse_x, input.wheel.mouse_y } } };
+                }
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                if (input.text.windowID == SDL_GetWindowID(impl_->window))
+                {
+                    if (!input.text.text)
+                    {
+                        return error(error_t{ "text input", "SDL delivered an event without text" });
+                    }
+                    return std::optional<event_t>{ text_input_t{ input.text.text } };
+                }
+                break;
+            case SDL_EVENT_TEXT_EDITING:
+                if (input.edit.windowID == SDL_GetWindowID(impl_->window))
+                {
+                    if (!input.edit.text)
+                    {
+                        return error(error_t{ "text editing", "SDL delivered an event without text" });
+                    }
+                    return std::optional<event_t>{ text_editing_t{ input.edit.text, input.edit.start, input.edit.length } };
+                }
+                break;
+            case SDL_EVENT_FINGER_DOWN:
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_FINGER_CANCELED:
+            {
+                const auto phase = input.type == SDL_EVENT_FINGER_DOWN     ? touch_phase_t::down
+                                   : input.type == SDL_EVENT_FINGER_UP     ? touch_phase_t::up
+                                   : input.type == SDL_EVENT_FINGER_MOTION ? touch_phase_t::moved
+                                                                          : touch_phase_t::canceled;
+                return std::optional<event_t>{ touch_t{ input.tfinger.touchID, input.tfinger.fingerID, phase,
+                                                       { input.tfinger.x, input.tfinger.y }, input.tfinger.pressure } };
+            }
+            case SDL_EVENT_WINDOW_RESIZED:
+                impl_->send_safe_area = true;
+                return std::optional<event_t>{ window_resized_t{ input.window.data1, input.window.data2 } };
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (input.window.windowID == SDL_GetWindowID(impl_->window))
+                {
+                    return std::optional<event_t>{ window_focus_changed_t{ input.type == SDL_EVENT_WINDOW_FOCUS_GAINED } };
+                }
+                break;
+            case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                impl_->send_safe_area = true;
+                break;
+            case SDL_EVENT_RENDER_DEVICE_RESET:
+            case SDL_EVENT_RENDER_DEVICE_LOST:
+                if (input.render.windowID == SDL_GetWindowID(impl_->window))
+                {
+                    return error(error_t{ "render device", "Renderer was reset or lost; restart the application" });
+                }
+                break;
             default: break;
         }
     }
-    return std::nullopt;
+}
+
+auto runtime_t::is_resumed() -> bool
+{
+    return impl_->resumed.exchange(false);
+}
+
+auto runtime_t::is_backgrounded() const -> bool
+{
+    return impl_->backgrounded.load();
 }
 
 auto runtime_t::render(const scene_t& scene) -> result_t<>

@@ -66,7 +66,7 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
     }
 
     auto model = std::move(app.initial_model);
-    const auto dispatch = [&](const event_t& input)
+    const auto dispatch = [&](const event_t& input) -> result_t<bool>
     {
         if (auto message = app.to_message(input))
         {
@@ -76,6 +76,13 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
             {
                 return true;
             }
+            if (next.text_input)
+            {
+                if (auto result = backend->set_text_input(*next.text_input); !result)
+                {
+                    return error(result.error());
+                }
+            }
         }
         return std::holds_alternative<quit_requested_t>(input);
     };
@@ -83,15 +90,44 @@ auto run(program_t<Model, Message, Assets> app, const window_options_t& options 
     auto previous = std::chrono::steady_clock::now();
     while (true)
     {
-        const auto start = std::chrono::steady_clock::now();
-        while (auto input = backend->poll_event())
+        while (true)
         {
-            if (dispatch(*input))
+            auto input = backend->poll_event();
+            if (!input)
+            {
+                return error(input.error());
+            }
+            if (!*input)
+            {
+                break;
+            }
+            auto result = dispatch(**input);
+            if (!result)
+            {
+                return error(result.error());
+            }
+            if (*result)
             {
                 return {};
             }
         }
-        if (dispatch(tick_t{ start - previous }))
+        const auto start = std::chrono::steady_clock::now();
+        if (backend->is_backgrounded())
+        {
+            previous = start;
+            std::this_thread::sleep_for(std::chrono::milliseconds{ 16 });
+            continue;
+        }
+        if (backend->is_resumed())
+        {
+            previous = start;
+        }
+        auto result = dispatch(tick_t{ start - previous });
+        if (!result)
+        {
+            return error(result.error());
+        }
+        if (*result)
         {
             return {};
         }

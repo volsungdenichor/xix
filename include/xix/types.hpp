@@ -5,12 +5,21 @@
 #include <expected>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 namespace xix
 {
+
+enum class platform_t
+{
+    desktop,
+    android
+};
+
+auto current_platform() -> platform_t;
 
 struct error_t
 {
@@ -88,9 +97,63 @@ struct pointer_moved_t
     point_t<float> location{};
 };
 
+struct pointer_button_changed_t
+{
+    std::uint8_t button{};
+    bool pressed{};
+    std::uint8_t clicks{};
+    point_t<float> location{};
+};
+
+struct pointer_scrolled_t
+{
+    point_t<float> delta{};
+    point_t<float> location{};
+};
+
+struct text_input_t
+{
+    std::string text;
+};
+
+struct text_editing_t
+{
+    std::string text;
+    int start{};
+    int length{};
+};
+
+enum class touch_phase_t
+{
+    down,
+    up,
+    moved,
+    canceled
+};
+
+struct touch_t
+{
+    std::uint64_t device{};
+    std::uint64_t finger{};
+    touch_phase_t phase{};
+    point_t<float> location{};
+    float pressure{};
+};
+
 struct window_resized_t
 {
     extent_t<int> extent{};
+};
+
+struct window_focus_changed_t
+{
+    bool focused{};
+};
+
+struct window_safe_area_t
+{
+    rectangle_t<float> area{};
+    extent_t<float> window_extent{};
 };
 
 struct tick_t
@@ -98,7 +161,10 @@ struct tick_t
     std::chrono::duration<double> elapsed{};
 };
 
-using event_t = std::variant<quit_requested_t, key_changed_t, pointer_moved_t, window_resized_t, tick_t>;
+using event_t =
+    std::variant<quit_requested_t, key_changed_t, pointer_moved_t, pointer_button_changed_t, pointer_scrolled_t,
+                 text_input_t, text_editing_t, touch_t, window_resized_t, window_focus_changed_t, window_safe_area_t,
+                 tick_t>;
 
 struct window_options_t
 {
@@ -106,6 +172,7 @@ struct window_options_t
     extent_t<int> extent{ 800, 600 };
     bool resizable{ true };
     std::chrono::milliseconds frame_interval{ 16 };
+    bool text_input{ false };
 };
 
 template <class Model>
@@ -113,6 +180,7 @@ struct transition_t
 {
     Model model;
     bool quit{ false };
+    std::optional<bool> text_input{};
 };
 
 }  // namespace xix

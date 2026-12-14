@@ -26,8 +26,8 @@ returned from `run()` for the application to handle. If no callback is provided,
 and are destroyed by the application before its runtime.
 
 The initial rendering vocabulary is clearing, rectangles, points, lines,
-textures, and text. Input covers quit requests, keyboard changes, pointer movement,
-window resizing, and a steady-clock tick per frame. Keycodes use SDL3's numeric
+textures, and text. Input covers quit requests, keyboard changes, pointer movement, touch,
+window resizing, keyboard-focus and safe-area changes, and a steady-clock tick per frame. Keycodes use SDL3's numeric
 values; ordinary character keys use their character values. Unmapped SDL events
 are ignored. Quit/window-close requests are delivered to `to_message` and then
 always terminate the loop. Callback exceptions propagate while RAII cleans up.
@@ -37,6 +37,24 @@ xix balances its SDL video initialization reference without globally calling
 `SDL_Quit`, so existing SDL initialization remains intact. The default minimum
 frame interval is 16 ms (roughly a 60 Hz cap); ticks report actual elapsed time.
 There is no command/effect system or subscription API yet.
+
+`window_focus_changed_t` reports keyboard focus gained or lost by the xix window.
+Focus changes do not automatically pause ticks or rendering. Applications can
+choose how to respond, including clearing held-key state on focus loss.
+
+Touch events contain device and finger IDs, phase (down, up, moved, or
+canceled), pressure, and normalized window coordinates. Coordinates can be
+outside 0..1. `window_safe_area_t` gives the safe rectangle and full window
+extent in rendering pixels; use it to translate touch coordinates and place
+interactive content away from system bars and cutouts. On Android it is sent
+at startup, and on all platforms after resize, pixel-size, or safe-area changes.
+SDL may also synthesize mouse events from touch.
+
+The runtime stops frames when backgrounded and resets the tick clock on
+resume. It reports a renderer device reset or loss as an error from `run`:
+the application must restart rather than continue using invalid textures.
+This does not persist the model: Android can kill a backgrounded process, so
+applications needing restoration must save their state separately.
 
 ## Drawing
 
@@ -184,14 +202,29 @@ Invalid operations leave playback and registration unchanged. Selecting an
 unknown name or accessing playback before `play()` returns an error. Texture
 bounds are validated when drawing.
 
-The counter example builds eight named walking sequences from the rows of
-`/home/krzysiek/Anim.bmp` (192x384, four frames per row in the order
-**S, SW, W, NW, N, NE, E, SE**).
-Arrow keys select directions; holding two perpendicular arrows selects a diagonal.
-Opposite keys cancel on their axis, and releasing all keys retains the last facing.
+The counter example builds four named walking sequences from
+`/home/krzysiek/walk.png` (128x128, four 32x32 frames per row in the order
+**south, east, north, west**).
+Arrow keys select directions. Opposite keys cancel on their axis, and releasing
+all keys retains the last facing.
 The sprite animates continuously in place; the original counter controls remain.
 Pass FPS as an optional argument, e.g. `xix_counter 12` (default: 10 FPS).
 The example also needs its existing Lenna image and DejaVu font files.
+
+The counter selects a functional platform policy once using
+`xix::current_platform()`, rather than conditional compilation. This SDL-free
+API returns `xix::platform_t::android` or `xix::platform_t::desktop` (including
+Windows and Linux); SDL platform detection is private to `runtime.cpp` and
+does not require SDL initialization. The policy supplies
+asset paths, font size, error reporting, and a pure view function. Android uses
+packaged assets, SDL logging, and a safe-area touch layout; Windows and Linux
+retain the desktop paths, standard-error reporting, and keyboard layout. Both
+views compile on every platform. Desktop asset paths remain the example's
+original Linux-specific paths; replace them in `platform_for` for your machine.
+The runtime also uses SDL platform detection for Android's initial safe-area
+event. CMake's Android condition only selects the required shared-library
+packaging instead of a desktop executable, and enables position-independent code.
+SDL's main header provides the native entry-point bootstrap on all platforms.
 
 The context borrows the runtime's renderer and is neither copyable nor movable.
 Use it only during an operation; do not retain a pointer or reference to it.
@@ -240,6 +273,47 @@ libraries; see [SDL's dependency list](https://wiki.libsdl.org/SDL3/README-linux
 For headless-only validation without those libraries, configure with
 `cmake --preset dev-fetch -DSDL_UNIX_CONSOLE_BUILD=ON`. That SDL build is not
 suitable for the interactive desktop example.
+
+### Android counter example
+
+The `android/` project builds an APK for `arm64-v8a` and `x86_64`, with a
+minimum API level of 21. It needs JDK 17, Gradle 8.12, Android SDK platform 35,
+SDK CMake 3.30.5, and NDK 28.2.13676358. Install these using Android Studio
+or the Android SDK tools and set `ANDROID_HOME` to the SDK directory.
+
+Provide SDL 3.4.0 and SDL_ttf 3.2.2 source checkouts. SDL_ttf's FreeType
+submodule is required. For example:
+
+```sh
+git clone --branch release-3.4.0 --depth 1 https://github.com/libsdl-org/SDL.git /path/to/SDL
+git clone --branch release-3.2.2 --depth 1 https://github.com/libsdl-org/SDL_ttf.git /path/to/SDL_ttf
+git -C /path/to/SDL_ttf submodule update --init external/freetype
+export SDL3_SOURCE_DIR=/path/to/SDL
+export SDL3_TTF_SOURCE_DIR=/path/to/SDL_ttf
+```
+
+Supply your own assets in `android/app/src/main/assets/`:
+
+- `walk.png`: 128x128 sprite sheet, four 32x32 frames in each of the four rows
+  listed above.
+- `lenna.bmp`: a BMP image.
+- `font.ttf`: a TrueType font.
+
+The assets are not included in the repository. The build checks that all
+three files exist; use files you have permission to distribute. Then run:
+
+```sh
+gradle -p android assembleDebug
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Alternatively open `android/` in Android Studio. Touch the direction buttons to
+change the sprite's facing, and use `-` and `+` to change the count. The
+Android build uses the vendored FreeType submodule but disables HarfBuzz and
+plutosvg; enable and provide those dependencies if your application needs them.
+For another application, build its entry point as an Android shared library
+named `main`, link SDL3 and xix, and include `<SDL3/SDL_main.h>` once in the
+source file defining `main`.
 
 ## Consume
 

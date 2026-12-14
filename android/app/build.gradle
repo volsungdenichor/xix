@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+def sdlDir = System.getenv('SDL3_SOURCE_DIR')
+def ttfDir = System.getenv('SDL3_TTF_SOURCE_DIR')
+if (!sdlDir || !file("${sdlDir}/android-project/app/src/main/java/org/libsdl/app/SDLActivity.java").isFile()) {
+    throw new GradleException('Set SDL3_SOURCE_DIR to an SDL 3.4.0 source checkout')
+}
+if (!ttfDir || !file("${ttfDir}/external/freetype/CMakeLists.txt").isFile()) {
+    throw new GradleException('Set SDL3_TTF_SOURCE_DIR to SDL_ttf 3.2.2 with its FreeType submodule initialized')
+}
+
+android {
+    namespace 'org.xix.counter'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'org.xix.counter'
+        minSdk 21
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static',
+                          '-DBUILD_SHARED_LIBS=OFF',
+                          '-DSDL_SHARED=ON',
+                          '-DSDL_STATIC=OFF',
+                          '-DSDL_INSTALL=ON',
+                          '-DSDLTTF_INSTALL=ON',
+                          '-DBUILD_TESTING=OFF',
+                          '-DXIX_BUILD_EXAMPLES=ON',
+                          '-DXIX_FETCH_SDL=ON',
+                          '-DXIX_FETCH_SDL_TTF=ON',
+                          '-DSDLTTF_VENDORED=ON',
+                          '-DSDLTTF_HARFBUZZ=OFF',
+                          '-DSDLTTF_PLUTOSVG=OFF',
+                          "-DFETCHCONTENT_SOURCE_DIR_SDL3=${file(sdlDir).absolutePath}",
+                          "-DFETCHCONTENT_SOURCE_DIR_SDL3_TTF=${file(ttfDir).absolutePath}"
+                targets 'main'
+            }
+        }
+    }
+
+    sourceSets {
+        main.java.srcDir "${sdlDir}/android-project/app/src/main/java"
+    }
+    externalNativeBuild {
+        cmake {
+            path '../../CMakeLists.txt'
+            version '3.30.5'
+        }
+    }
+}
+
+tasks.register('checkCounterAssets') {
+    doLast {
+        ['walk.png', 'lenna.bmp', 'font.ttf'].each { name ->
+            if (!file("src/main/assets/${name}").isFile()) {
+                throw new GradleException("Missing src/main/assets/${name}; see the xix Android build instructions")
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'checkCounterAssets' }

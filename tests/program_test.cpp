@@ -80,6 +80,277 @@ std::optional<xix::color_t> read_pixel(SDL_Surface* surface, xix::point_t<int> l
     return xix::color_t{ red, green, blue, alpha };
 }
 
+void test_mobile_events()
+{
+    auto backend = xix::detail::runtime_t::create({ .extent = { 100, 80 } });
+    check(backend.has_value(), "mobile event test runtime is created");
+    if (!backend)
+    {
+        return;
+    }
+
+    SDL_Event background{};
+    background.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+    check(SDL_PushEvent(&background), "background event is queued");
+    check(backend->is_backgrounded(), "background event stops the runtime");
+    SDL_Event foreground{};
+    foreground.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+    check(SDL_PushEvent(&foreground), "foreground event is queued");
+    check(!backend->is_backgrounded() && backend->is_resumed() && !backend->is_resumed(),
+          "foreground resumes the runtime and signals one clock reset");
+
+    constexpr SDL_EventType native_phases[]{
+        SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED
+    };
+    constexpr xix::touch_phase_t phases[]{
+        xix::touch_phase_t::down, xix::touch_phase_t::moved, xix::touch_phase_t::up, xix::touch_phase_t::canceled
+    };
+    for (auto type : native_phases)
+    {
+        SDL_Event touch{};
+        touch.type = type;
+        touch.tfinger.touchID = 3;
+        touch.tfinger.fingerID = 7;
+        touch.tfinger.x = 0.25F;
+        touch.tfinger.y = 0.75F;
+        touch.tfinger.pressure = 0.5F;
+        check(SDL_PushEvent(&touch), "touch event is queued");
+    }
+    SDL_Event safe_area{};
+    safe_area.type = SDL_EVENT_WINDOW_SAFE_AREA_CHANGED;
+    check(SDL_PushEvent(&safe_area), "safe area event is queued");
+    std::size_t count = 0;
+    bool saw_area = false;
+    while (true)
+    {
+        auto event = backend->poll_event();
+        check(event.has_value(), "polling mobile events succeeds");
+        if (!event || !*event)
+        {
+            break;
+        }
+        if (const auto* touch = std::get_if<xix::touch_t>(&**event))
+        {
+            check(count < 4 && touch->phase == phases[count] && touch->device == 3 && touch->finger == 7
+                      && touch->location.x == 0.25F && touch->location.y == 0.75F && touch->pressure == 0.5F,
+                  "touch event preserves its phase, identity and normalized coordinates");
+            ++count;
+        }
+        if (const auto* area = std::get_if<xix::window_safe_area_t>(&**event))
+        {
+            saw_area = area->window_extent.width == 100 && area->window_extent.height == 80
+                       && area->area.extent.width > 0 && area->area.extent.height > 0;
+        }
+    }
+    check(count == 4 && saw_area, "all touch phases and safe area changes are delivered");
+
+    int window_count = 0;
+    auto windows = SDL_GetWindows(&window_count);
+    if (windows && window_count == 1)
+    {
+        SDL_Event reset{};
+        reset.type = SDL_EVENT_RENDER_DEVICE_RESET;
+        reset.render.windowID = SDL_GetWindowID(windows[0]);
+        check(SDL_PushEvent(&reset), "renderer reset is queued");
+        auto event = backend->poll_event();
+        check(!event && event.error().operation == "render device", "renderer reset produces an explicit error");
+    }
+    else
+    {
+        check(false, "mobile event test has one window");
+    }
+    SDL_free(windows);
+}
+
+void test_window_focus()
+{
+    std::vector<bool> focus_changes;
+    int renders = 0;
+    bool queued = false;
+    auto app = make_program();
+    app.to_message = [&](const xix::event_t& input) -> std::optional<message_t>
+    {
+        if (const auto* focus = std::get_if<xix::window_focus_changed_t>(&input); focus && queued)
+        {
+            focus_changes.push_back(focus->focused);
+        }
+        if (std::holds_alternative<xix::tick_t>(input))
+        {
+            return message_t::advance;
+        }
+        return std::nullopt;
+    };
+    app.view = [&](model_t model, const std::monostate&)
+    {
+        if (++renders == 1)
+        {
+            int count = 0;
+            auto windows = SDL_GetWindows(&count);
+            check(windows && count == 1, "focus test has one window");
+            if (windows && count == 1)
+            {
+                SDL_Event event{};
+                event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+                event.window.windowID = SDL_GetWindowID(windows[0]);
+                check(SDL_PushEvent(&event), "focus loss is queued");
+                event.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+                check(SDL_PushEvent(&event), "focus gain is queued");
+                event.window.windowID = 0;
+                check(SDL_PushEvent(&event), "other window focus is queued");
+                queued = true;
+            }
+            SDL_free(windows);
+        }
+        return view(model, {});
+    };
+    const auto result = xix::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    check(result.has_value() && focus_changes == std::vector<bool>{ false, true } && renders == 2,
+          "focus changes reach the application in order without pausing rendering");
+}
+
+void test_pointer_and_text_events()
+{
+    auto backend = xix::detail::runtime_t::create({ .extent = { 100, 80 } });
+    check(backend.has_value(), "pointer and text test runtime is created");
+    if (!backend)
+    {
+        return;
+    }
+    int count = 0;
+    auto windows = SDL_GetWindows(&count);
+    check(windows && count == 1, "pointer and text test has one window");
+    if (!windows || count != 1)
+    {
+        SDL_free(windows);
+        return;
+    }
+    const auto window = SDL_GetWindowID(windows[0]);
+    SDL_free(windows);
+
+    SDL_Event button{};
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.windowID = window;
+    button.button.button = SDL_BUTTON_RIGHT;
+    button.button.down = true;
+    button.button.clicks = 2;
+    button.button.x = 14.5F;
+    button.button.y = 25.5F;
+    check(SDL_PushEvent(&button), "mouse button down is queued");
+    button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.down = false;
+    check(SDL_PushEvent(&button), "mouse button up is queued");
+
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.windowID = window;
+    wheel.wheel.x = 1.5F;
+    wheel.wheel.y = -2.5F;
+    wheel.wheel.mouse_x = 3.F;
+    wheel.wheel.mouse_y = 4.F;
+    check(SDL_PushEvent(&wheel), "normal wheel event is queued");
+    wheel.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+    check(SDL_PushEvent(&wheel), "flipped wheel event is queued");
+
+    char committed[]{ "\xc3\xa9" };
+    char composing[]{ "\xe6\xbc\xa2" };
+    SDL_Event text{};
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.windowID = window;
+    text.text.text = committed;
+    check(SDL_PushEvent(&text), "text input is queued");
+    SDL_Event edit{};
+    edit.type = SDL_EVENT_TEXT_EDITING;
+    edit.edit.windowID = window;
+    edit.edit.text = composing;
+    edit.edit.start = -1;
+    edit.edit.length = -1;
+    check(SDL_PushEvent(&edit), "composition is queued");
+    edit.edit.text = "";
+    edit.edit.start = 0;
+    edit.edit.length = 0;
+    check(SDL_PushEvent(&edit), "empty composition is queued");
+    text.text.windowID = 0;
+    check(SDL_PushEvent(&text), "other window text is queued");
+
+    std::vector<xix::event_t> received;
+    while (true)
+    {
+        auto event = backend->poll_event();
+        check(event.has_value(), "polling pointer and text events succeeds");
+        if (!event || !*event)
+        {
+            break;
+        }
+        if (std::holds_alternative<xix::pointer_button_changed_t>(**event)
+            || std::holds_alternative<xix::pointer_scrolled_t>(**event)
+            || std::holds_alternative<xix::text_input_t>(**event)
+            || std::holds_alternative<xix::text_editing_t>(**event))
+        {
+            received.push_back(std::move(**event));
+        }
+    }
+    committed[0] = 'x';
+    composing[0] = 'x';
+    check(received.size() == 7, "only this window's pointer and text events are delivered");
+    if (received.size() != 7)
+    {
+        return;
+    }
+    const auto* down = std::get_if<xix::pointer_button_changed_t>(&received[0]);
+    const auto* up = std::get_if<xix::pointer_button_changed_t>(&received[1]);
+    check(down && up && down->pressed && !up->pressed && down->button == SDL_BUTTON_RIGHT && down->clicks == 2
+              && down->location.x == 14.5F && down->location.y == 25.5F,
+          "button changes preserve state, button, click count and position");
+    const auto* normal = std::get_if<xix::pointer_scrolled_t>(&received[2]);
+    const auto* flipped = std::get_if<xix::pointer_scrolled_t>(&received[3]);
+    check(normal && flipped && normal->delta.x == 1.5F && normal->delta.y == -2.5F
+              && normal->location.x == 3.F && normal->location.y == 4.F && flipped->delta.x == -1.5F
+              && flipped->delta.y == 2.5F,
+          "wheel changes normalize flipped direction and preserve position");
+    const auto* input = std::get_if<xix::text_input_t>(&received[4]);
+    const auto* editing = std::get_if<xix::text_editing_t>(&received[5]);
+    const auto* cleared = std::get_if<xix::text_editing_t>(&received[6]);
+    check(input && editing && cleared && input->text == "\xc3\xa9" && editing->text == "\xe6\xbc\xa2"
+              && editing->start == -1 && editing->length == -1 && cleared->text.empty(),
+          "text events own UTF-8 data and preserve composition selection and clearing");
+}
+
+void test_text_input_control()
+{
+    {
+        auto initial = xix::detail::runtime_t::create({ .text_input = true });
+        check(initial.has_value(), "runtime with initial text input is created");
+        if (initial)
+        {
+            int count = 0;
+            auto windows = SDL_GetWindows(&count);
+            check(windows && count == 1 && SDL_TextInputActive(windows[0]), "initial text input is enabled");
+            SDL_free(windows);
+        }
+    }
+
+    bool states_match = true;
+    auto app = make_program();
+    app.update = [&](model_t model, const message_t&) -> xix::transition_t<model_t>
+    {
+        int count = 0;
+        auto windows = SDL_GetWindows(&count);
+        states_match = states_match && windows && count == 1 && SDL_TextInputActive(windows[0]) == (model == 1);
+        SDL_free(windows);
+        if (model == 0)
+        {
+            return { 1, false, true };
+        }
+        if (model == 1)
+        {
+            return { 2, false, false };
+        }
+        return { 3, true };
+    };
+    const auto result = xix::run(std::move(app), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    check(result.has_value() && states_match, "transitions start and stop text input before the next update");
+}
+
 void test_drawing()
 {
     static_assert(!std::is_copy_constructible_v<xix::drawing_context_t>);
@@ -615,6 +886,57 @@ int main()
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "drawing tests release SDL resources");
     test_texture_loading();
     test_fonts();
+    test_mobile_events();
+    test_window_focus();
+    test_pointer_and_text_events();
+    test_text_input_control();
+
+    std::thread foreground_thread;
+    double resumed_elapsed = -1;
+    int mobile_renders = 0;
+    bool foreground_pushed = false;
+    auto mobile = make_program();
+    mobile.update = [&](model_t model, const message_t&) -> xix::transition_t<model_t>
+    {
+        return { model + 1, model == 1 };
+    };
+    mobile.to_message = [&](const xix::event_t& input) -> std::optional<message_t>
+    {
+        if (const auto* tick = std::get_if<xix::tick_t>(&input))
+        {
+            if (mobile_renders > 0)
+            {
+                resumed_elapsed = tick->elapsed.count();
+            }
+            return message_t::advance;
+        }
+        return std::nullopt;
+    };
+    mobile.view = [&](model_t model, const std::monostate&)
+    {
+        ++mobile_renders;
+        SDL_Event background{};
+        background.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+        check(SDL_PushEvent(&background), "background is sent during the first frame");
+        foreground_thread = std::thread{
+            [&]
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds{ 200 });
+                SDL_Event foreground{};
+                foreground.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+                foreground_pushed = SDL_PushEvent(&foreground);
+            }
+        };
+        return view(model, {});
+    };
+    const auto mobile_result = xix::run(std::move(mobile), { .frame_interval = std::chrono::milliseconds{ 0 } });
+    if (foreground_thread.joinable())
+    {
+        foreground_thread.join();
+    }
+    check(foreground_pushed && mobile_result.has_value() && mobile_renders == 1 && resumed_elapsed >= 0
+              && resumed_elapsed < 0.1,
+          "backgrounding stops rendering and resume excludes paused time from ticks");
 
     auto missing = make_program();
     missing.update = {};

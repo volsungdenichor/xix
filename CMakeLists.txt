@@ -28,7 +28,7 @@ if(XIX_FETCH_SDL_TTF)
     include(FetchContent)
     set(SDLTTF_SAMPLES OFF CACHE BOOL "Build SDL_ttf examples")
     set(SDLTTF_INSTALL ON CACHE BOOL "Install fetched SDL_ttf development files")
-    set(SDLTTF_VENDORED OFF CACHE BOOL "Use installed FreeType and optional shaping libraries")
+    option(SDLTTF_VENDORED "Use vendored FreeType and optional shaping libraries" OFF)
     FetchContent_Declare(SDL3_ttf
         URL https://www.libsdl.org/projects/SDL_ttf/release/SDL3_ttf-3.2.2.tar.gz
         URL_HASH SHA256=63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d
@@ -43,6 +43,9 @@ add_library(xix src/runtime.cpp)
 add_library(xix::xix ALIAS xix)
 target_compile_features(xix PUBLIC cxx_std_23)
 set_target_properties(xix PROPERTIES CXX_EXTENSIONS OFF)
+if(ANDROID)
+    set_target_properties(xix PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 target_include_directories(xix PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
