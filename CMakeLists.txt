@@ -39,7 +39,7 @@ else()
     find_package(SDL3_ttf 3.2...<4.0 CONFIG REQUIRED)
 endif()
 
-add_library(xix src/runtime.cpp)
+add_library(xix src/runtime.cpp src/polygon.cpp src/table.cpp src/layout.cpp)
 add_library(xix::xix ALIAS xix)
 target_compile_features(xix PUBLIC cxx_std_23)
 set_target_properties(xix PROPERTIES CXX_EXTENSIONS OFF)

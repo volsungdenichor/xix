@@ -85,6 +85,21 @@ struct quit_requested_t
 {
 };
 
+// SDL3 keycode values for keys that xix widgets handle.
+namespace keycodes
+{
+inline constexpr std::uint32_t enter = 0x0000000d;
+inline constexpr std::uint32_t home = 0x4000004a;
+inline constexpr std::uint32_t page_up = 0x4000004b;
+inline constexpr std::uint32_t end = 0x4000004d;
+inline constexpr std::uint32_t page_down = 0x4000004e;
+inline constexpr std::uint32_t right = 0x4000004f;
+inline constexpr std::uint32_t left = 0x40000050;
+inline constexpr std::uint32_t down = 0x40000051;
+inline constexpr std::uint32_t up = 0x40000052;
+inline constexpr std::uint32_t keypad_enter = 0x40000058;
+}  // namespace keycodes
+
 struct key_changed_t
 {
     std::uint32_t keycode{};
@@ -142,7 +157,7 @@ struct touch_t
 
 struct window_resized_t
 {
-    extent_t<int> extent{};
+    extent_t<float> extent{};
 };
 
 struct window_focus_changed_t

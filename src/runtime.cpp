@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <string_view>
 #include <utility>
 
@@ -181,6 +182,44 @@ auto drawing_context_t::fill_rectangle(const rectangle_t<float>& rectangle, colo
     return {};
 }
 
+auto drawing_context_t::fill_polygon(const std::vector<point_t<float>>& points, color_t color) -> result_t<>
+{
+    const auto polygon = triangulate_polygon(points);
+    if (!polygon)
+    {
+        return forward_error(polygon);
+    }
+    return fill_polygon(*polygon, color);
+}
+
+auto drawing_context_t::fill_polygon(const polygon_t& polygon, color_t color) -> result_t<>
+{
+    if (!polygon.data_)
+    {
+        return error(error_t{ "fill polygon", "Polygon handle is empty" });
+    }
+    const auto outline = polygon.vertices();
+    const auto indices = polygon.indices();
+    const SDL_FColor vertex_color{ color.red / 255.0F, color.green / 255.0F, color.blue / 255.0F, color.alpha / 255.0F };
+    std::vector<SDL_Vertex> vertices;
+    vertices.reserve(outline.size());
+    for (const auto point : outline)
+    {
+        vertices.push_back({ { point.x, point.y }, vertex_color, {} });
+    }
+    if (!SDL_RenderGeometry(
+            impl_->renderer,
+            nullptr,
+            vertices.data(),
+            static_cast<int>(vertices.size()),
+            indices.data(),
+            static_cast<int>(indices.size())))
+    {
+        return error(sdl_error("SDL_RenderGeometry"));
+    }
+    return {};
+}
+
 auto drawing_context_t::outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>
 {
     if (!is_valid(rectangle.location) || !is_valid(rectangle.extent))
@@ -271,6 +310,69 @@ auto drawing_context_t::draw_text(const font_t& font, const std::string& text, p
     return {};
 }
 
+auto drawing_context_t::draw_text_clipped(
+    const font_t& font, const std::string& text, point_t<float> location, color_t color, rectangle_t<float> clip)
+    -> result_t<>
+{
+    // SDL clips to whole pixels; cover every pixel the float rectangle touches.
+    const double left = std::floor(static_cast<double>(clip.location.x));
+    const double top = std::floor(static_cast<double>(clip.location.y));
+    const double right = std::ceil(static_cast<double>(clip.location.x) + clip.extent.width);
+    const double bottom = std::ceil(static_cast<double>(clip.location.y) + clip.extent.height);
+    const auto representable = [](double value)
+    { return std::isfinite(value) && value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max(); };
+    if (!(clip.extent.width >= 0) || !(clip.extent.height >= 0) || !representable(left) || !representable(top)
+        || !representable(right) || !representable(bottom) || !representable(right - left) || !representable(bottom - top))
+    {
+        return error(error_t{ "draw text clipped", "Clip rectangle must have nonnegative, representable bounds" });
+    }
+
+    const bool had_clip = SDL_RenderClipEnabled(impl_->renderer);
+    SDL_Rect previous{};
+    if (had_clip && !SDL_GetRenderClipRect(impl_->renderer, &previous))
+    {
+        return error(sdl_error("SDL_GetRenderClipRect"));
+    }
+    SDL_Rect bounds{
+        static_cast<int>(left), static_cast<int>(top), static_cast<int>(right - left), static_cast<int>(bottom - top)
+    };
+    if (had_clip)
+    {
+        SDL_Rect intersection{};
+        if (!SDL_GetRectIntersection(&previous, &bounds, &intersection))
+        {
+            intersection = { 0, 0, 0, 0 };
+        }
+        bounds = intersection;
+    }
+    if (!SDL_SetRenderClipRect(impl_->renderer, &bounds))
+    {
+        return error(sdl_error("SDL_SetRenderClipRect"));
+    }
+    struct clip_guard_t
+    {
+        SDL_Renderer* renderer;
+        SDL_Rect previous;
+        bool had_clip;
+        bool active{ true };
+        ~clip_guard_t()
+        {
+            if (active && !SDL_SetRenderClipRect(renderer, had_clip ? &previous : nullptr))
+            {
+                SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Failed to restore clip rectangle: %s", SDL_GetError());
+            }
+        }
+    } guard{ impl_->renderer, previous, had_clip };
+    auto result = draw_text(font, text, location, color);
+    const bool restored = SDL_SetRenderClipRect(impl_->renderer, had_clip ? &previous : nullptr);
+    guard.active = false;
+    if (!restored)
+    {
+        return error(sdl_error("SDL_SetRenderClipRect"));
+    }
+    return result;
+}
+
 auto drawing_context_t::draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t<>
 {
     if (!texture.impl_)
@@ -321,6 +423,7 @@ struct runtime_t::implementation_t
 {
     bool initialized{ false };
     bool watching_events{ false };
+    bool send_initial_size{ true };
     bool send_safe_area{ current_platform() == platform_t::android };
     std::atomic<bool> resumed{ false };
     std::atomic<bool> backgrounded{ false };
@@ -507,6 +610,16 @@ auto runtime_t::poll_event() -> result_t<std::optional<event_t>>
 {
     while (true)
     {
+        if (impl_->send_initial_size)
+        {
+            int width{}, height{};
+            if (!SDL_GetWindowSize(impl_->window, &width, &height))
+            {
+                return error(sdl_error("SDL_GetWindowSize"));
+            }
+            impl_->send_initial_size = false;
+            return std::optional<event_t>{ window_resized_t{ { static_cast<float>(width), static_cast<float>(height) } } };
+        }
         if (impl_->send_safe_area)
         {
             SDL_Rect area{};
@@ -600,7 +713,8 @@ auto runtime_t::poll_event() -> result_t<std::optional<event_t>>
             }
             case SDL_EVENT_WINDOW_RESIZED:
                 impl_->send_safe_area = true;
-                return std::optional<event_t>{ window_resized_t{ input.window.data1, input.window.data2 } };
+                return std::optional<event_t>{ window_resized_t{
+                    { static_cast<float>(input.window.data1), static_cast<float>(input.window.data2) } } };
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 if (input.window.windowID == SDL_GetWindowID(impl_->window))

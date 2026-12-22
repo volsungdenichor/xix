@@ -1,6 +1,7 @@
 #pragma once
 
 #include <xix/assets.hpp>
+#include <xix/polygon.hpp>
 #include <xix/types.hpp>
 #include <string>
 #include <utility>
@@ -22,10 +23,15 @@ public:
 
     auto clear(color_t color) -> result_t<>;
     auto fill_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>;
+    auto fill_polygon(const std::vector<point_t<float>>& points, color_t color) -> result_t<>;
+    auto fill_polygon(const polygon_t& polygon, color_t color) -> result_t<>;
     auto outline_rectangle(const rectangle_t<float>& rectangle, color_t color) -> result_t<>;
     auto draw_point(point_t<float> point, color_t color) -> result_t<>;
     auto draw_line(point_t<float> from, point_t<float> to, color_t color) -> result_t<>;
     auto draw_text(const font_t& font, const std::string& text, point_t<float> location, color_t color) -> result_t<>;
+    auto draw_text_clipped(
+        const font_t& font, const std::string& text, point_t<float> location, color_t color, rectangle_t<float> clip)
+        -> result_t<>;
     auto draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t<>;
     auto draw_texture(const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination)
         -> result_t<>;
@@ -47,6 +53,17 @@ inline auto fill_rectangle(rectangle_t<float> rectangle, color_t color) -> drawi
     return [rectangle, color](drawing_context_t& context) { return context.fill_rectangle(rectangle, color); };
 }
 
+inline auto fill_polygon(std::vector<point_t<float>> points, color_t color) -> drawing_operation_t
+{
+    return [points = std::move(points), color](drawing_context_t& context) { return context.fill_polygon(points, color); };
+}
+
+inline auto fill_polygon(polygon_t polygon, color_t color) -> drawing_operation_t
+{
+    return [polygon = std::move(polygon), color](drawing_context_t& context)
+    { return context.fill_polygon(polygon, color); };
+}
+
 inline auto outline_rectangle(rectangle_t<float> rectangle, color_t color) -> drawing_operation_t
 {
     return [rectangle, color](drawing_context_t& context) { return context.outline_rectangle(rectangle, color); };
@@ -66,6 +83,13 @@ inline auto draw_text(font_t font, std::string text, point_t<float> location, co
 {
     return [font = std::move(font), text = std::move(text), location, color](drawing_context_t& context)
     { return context.draw_text(font, text, location, color); };
+}
+
+inline auto draw_text_clipped(font_t font, std::string text, point_t<float> location, color_t color, rectangle_t<float> clip)
+    -> drawing_operation_t
+{
+    return [font = std::move(font), text = std::move(text), location, color, clip](drawing_context_t& context)
+    { return context.draw_text_clipped(font, text, location, color, clip); };
 }
 
 inline auto draw_texture(texture_t texture, rectangle_t<float> destination) -> drawing_operation_t

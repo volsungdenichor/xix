@@ -48,6 +48,14 @@ outside 0..1. `window_safe_area_t` gives the safe rectangle and full window
 extent in rendering pixels; use it to translate touch coordinates and place
 interactive content away from system bars and cutouts. On Android it is sent
 at startup, and on all platforms after resize, pixel-size, or safe-area changes.
+`window_resized_t` carries the window size in window coordinates (the same as
+pointer events). It is the first event polled on every platform and is sent
+again after each resize, so layouts can derive from it.
+
+Screen coordinates are `float` everywhere: drawing, pointer input, window and
+safe-area extents, layout areas, table geometry and text clip rectangles. Only
+`window_options_t::extent` is `int`, because windows are created in whole
+pixels. `draw_text_clipped` expands its clip rectangle outward to whole pixels.
 SDL may also synthesize mouse events from touch.
 
 The runtime stops frames when backgrounded and resets the tick clock on
@@ -80,6 +88,34 @@ xix::scene_t view(const model_t& model, const std::monostate&)
 }
 ```
 
+Use `fill_polygon(points, color)` to fill a simple convex or concave polygon.
+Points are ordered around the outline in either direction and use rendering
+coordinates. The outline closes automatically; a repeated closing point,
+consecutive duplicates, and collinear edge points are accepted. Fewer than three
+distinct non-collinear points, non-finite coordinates, self-intersections, and
+overlapping edges return an error. Holes are not supported. The factory copies
+the points, and the same method is available on `drawing_context_t`. This
+convenience form triangulates each time it is rendered.
+
+To triangulate once and reuse the result, call `triangulate_polygon(points)`.
+It returns `result_t<polygon_t>` without creating a renderer. A polygon model
+contains normalized outline vertices and indices in groups of three, accessible
+through read-only spans returned by `vertices()` and `indices()`. Copies share
+immutable geometry; each span remains valid while a copy of the model owns it.
+
+```cpp
+auto shape = xix::triangulate_polygon({ { 0, 0 }, { 40, 0 }, { 20, 30 } });
+if (!shape) {
+    // Handle shape.error().
+}
+// After handling errors, reuse *shape in a scene or custom drawing operation:
+scene.push_back(xix::fill_polygon(*shape, { 255, 100, 100 }));
+```
+
+Both `fill_polygon(*shape, color)` and `context.fill_polygon(*shape, color)`
+render the existing triangles without retriangulating. Do not call `vertices()`
+or `indices()` on a moved-from model; rendering one returns an error.
+
 The factories capture their arguments by value. Custom operations can compose
 the context's drawing methods without
 modifying the runtime:
@@ -94,6 +130,103 @@ xix::drawing_operation_t marker(xix::point_t<float> position)
     };
 }
 ```
+
+### Layout
+
+`xix/layout.hpp` provides a renderer-free layout tree in `xix::layout`. Rows
+and columns split their area using `fixed(pixels)`, `percent(value)`,
+`flex(weight)` and `min(pixels)` children with an optional gap. `inset(margin, node)`
+shrinks a node, and `within(function, node)` lays out content inside a computed
+rectangle and clips the descendants to it. Named nodes (`leaf`, `named`) are
+registered as areas:
+
+```cpp
+using namespace xix::layout;
+const auto screen = inset(20, column({ fixed(24, leaf("title")),
+                                       flex(leaf("table")),
+                                       fixed(24, leaf("status")) }, 8));
+auto areas = resolve(screen, resized.extent);  // result_t<areas_t>
+```
+
+Percent sizes are taken from the space left after gaps. Flex and min children
+share the remainder by weight; `min` counts as weight 1 on top of its minimum.
+Sizes are fractional, not rounded; round when pixel-snapped edges matter.
+Overconstrained splits shrink
+children from the last one backwards. `areas_t::find`/`get` look up an area,
+`hit(point)` returns the deepest named area under a pointer, `parent(id)` the
+enclosing named area, and `focus_order()` the ids marked `focusable` in
+declaration order. Nonfinite or negative areas, gaps, margins and constraint
+values, nonpositive flex weights, duplicate ids, empty `within` functions and
+invalid content areas return errors. `split_horizontal`,
+`split_vertical`, `inset`, `intersect`, `centered` and `contains` are also
+available on their own. Resolve the tree on `window_resized_t` and keep the
+areas in the model.
+
+### Scrollable table
+
+`table_t` is application-owned state for a read-only table of UTF-8 strings.
+Create it with bounds in window coordinates, column titles and widths, and
+rows containing exactly one string per column:
+
+```cpp
+auto table = xix::table_t::create(
+    { .bounds = { { 20, 20 }, { 500, 400 } },
+      .columns = { { "Name", 300 }, { "Value", 188 } } },
+    { { "Apple", "12" }, { "Pear", "8" } });
+// Handle table.error() if creation fails, then store *table in the model.
+```
+
+In `to_message`, forward pointer, focus and resize events as messages. In `update`,
+pass them to `model.table.handle_event(event)` and handle its error; its boolean
+result says whether the table consumed the event. In `view`, append the
+operations from `model.table.view(assets.font)` to the scene. The font must
+be loaded through `asset_loader_t`. See `examples/table.cpp` for a complete
+program; run it with `xix_table /path/to/font.ttf`.
+
+The mouse wheel scrolls vertically over the table; drag or click the scrollbar
+to navigate. Click a row to select it and a column header to sort; repeated
+header clicks reverse the order. Sorting is stable, case-sensitive lexical
+string ordering. `selected_row()` reports an index in the original row vector,
+not the sorted display order. `set_rows()` replaces the data, resets selection
+and scrolling, and reapplies the current sort. `set_bounds()` supports
+resizing and clamps the scroll position. Both methods return errors for invalid
+input without changing the table. `table_style_t` configures row and header
+height, padding, scrollbar width, wheel speed and colors. Content wider than
+the table is clipped; horizontal scrolling, editing and touch are not included.
+
+Clicking inside the table gives it keyboard focus and clicking outside removes
+it; `focused()` and `set_focused()` let the application manage focus too. A
+focused table draws an outline in `table_style_t::focus_outline` and handles
+key presses (including repeats): Up/Down move the selection by one row,
+PageUp/PageDown by the number of fully visible rows, and Home/End to the first or
+last row, scrolling the selection into view. With no selection, any of these
+keys select the first row, except End. Enter, keypad Enter and double clicks
+activate the selected row: `activated_row()` returns its source index after
+the `handle_event` call that activated it, and is cleared by the next call.
+Unhandled keys, key releases and keys pressed while unfocused or in an empty table are not
+consumed. `xix::keycodes` names the SDL3 keycodes for these keys.
+
+To make the table follow the window, set `table_options_t::layout` to a
+function mapping the window extent to table bounds. `xix::fill_window(margin)`
+and `xix::fill_window(left, top, right, bottom)` fill the window minus margins:
+
+```cpp
+auto table = xix::table_t::create(
+    { .bounds = { { 20, 20 }, { 500, 400 } },
+      .columns = { { "Name", 300 }, { "Value", 188 } },
+      .layout = xix::fill_window(20) },
+    rows);
+```
+
+`handle_event` applies the layout on `window_resized_t`, including the initial
+one, and returns `false` so other widgets can also react. Layouts smaller than
+the header and scrollbar are enlarged to the smallest usable size; scrolling is
+clamped and scrollbar dragging is cancelled. Without a layout, resize events
+are ignored and `set_bounds()` remains available for manual layout. `bounds()`
+returns the current bounds. The layout returns `result_t`, so errors are
+forwarded from `handle_event`. `xix::layout::area_of(tree, "table")` builds a
+layout from a named area of a layout tree; `examples/table.cpp` uses one to
+place a title, the table and a status line.
 
 ### Two-phase assets
 

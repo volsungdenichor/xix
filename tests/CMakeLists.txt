@@ -20,3 +20,11 @@ set_tests_properties(xix.program PROPERTIES
 add_executable(xix_sprite_tests sprite_animation_test.cpp)
 target_link_libraries(xix_sprite_tests PRIVATE xix::xix)
 add_test(NAME xix.sprite-animation COMMAND xix_sprite_tests)
+
+add_executable(xix_polygon_tests polygon_test.cpp)
+target_link_libraries(xix_polygon_tests PRIVATE xix::xix)
+add_test(NAME xix.polygon COMMAND xix_polygon_tests)
+
+add_executable(xix_layout_tests layout_test.cpp)
+target_link_libraries(xix_layout_tests PRIVATE xix::xix)
+add_test(NAME xix.layout COMMAND xix_layout_tests)

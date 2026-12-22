@@ -13,6 +13,12 @@
 
 #include "xix/types.hpp"
 
+static_assert(xix::keycodes::enter == SDLK_RETURN && xix::keycodes::keypad_enter == SDLK_KP_ENTER
+              && xix::keycodes::home == SDLK_HOME && xix::keycodes::end == SDLK_END
+              && xix::keycodes::page_up == SDLK_PAGEUP && xix::keycodes::page_down == SDLK_PAGEDOWN
+              && xix::keycodes::up == SDLK_UP && xix::keycodes::down == SDLK_DOWN && xix::keycodes::left == SDLK_LEFT
+              && xix::keycodes::right == SDLK_RIGHT);
+
 namespace
 {
 
@@ -226,6 +232,12 @@ void test_pointer_and_text_events()
     }
     const auto window = SDL_GetWindowID(windows[0]);
     SDL_free(windows);
+
+    auto initial = backend->poll_event();
+    const auto* initial_size
+        = initial && *initial ? std::get_if<xix::window_resized_t>(&**initial) : nullptr;
+    check(initial_size && initial_size->extent.width == 100 && initial_size->extent.height == 80,
+          "the first polled event reports the initial window size");
 
     SDL_Event button{};
     button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -483,6 +495,104 @@ void test_drawing()
     check(backend->render({}).has_value(), "an empty scene is valid");
 }
 
+void test_filled_polygons()
+{
+    auto backend = xix::detail::runtime_t::create({ .extent = { 32, 32 } });
+    check(backend.has_value(), "polygon test runtime is created");
+    if (!backend)
+    {
+        return;
+    }
+
+    std::vector<xix::point_t<float>> points{
+        { 2, 2 }, { 14, 2 }, { 14, 2 }, { 14, 6 }, { 6, 6 }, { 6, 14 }, { 2, 14 }
+    };
+    auto model = xix::triangulate_polygon(points);
+    check(model.has_value(), "polygon model is created before rendering");
+    if (!model)
+    {
+        return;
+    }
+    auto polygon = xix::fill_polygon(*model, { 255, 0, 0, 128 });
+    points.clear();
+    bool inspected = false;
+    xix::scene_t frame{
+        xix::clear({ 0, 0, 0 }),
+        polygon,
+        [](xix::drawing_context_t& context)
+        {
+            return context.fill_polygon(
+                { { 18, 14 }, { 22, 14 }, { 22, 6 }, { 30, 6 }, { 30, 2 }, { 24, 2 }, { 18, 2 }, { 18, 14 } },
+                { 0, 255, 0 });
+        },
+        xix::fill_polygon({ { -4, 18 }, { 10, 18 }, { 0, 30 } }, { 0, 0, 255 }),
+        [&](xix::drawing_context_t&) -> xix::result_t<>
+        {
+            int count = 0;
+            auto windows = SDL_GetWindows(&count);
+            auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+            SDL_free(windows);
+            if (!renderer)
+            {
+                return std::unexpected(xix::error_t{ "inspect rendering", SDL_GetError() });
+            }
+            std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface{ SDL_RenderReadPixels(renderer, nullptr),
+                                                                               SDL_DestroySurface };
+            if (!surface)
+            {
+                return std::unexpected(xix::error_t{ "SDL_RenderReadPixels", SDL_GetError() });
+            }
+            const auto matches = [&](int x, int y, xix::color_t expected)
+            {
+                const auto actual = read_pixel(surface.get(), { x, y });
+                return actual && compare(*actual, expected);
+            };
+            check(matches(4, 10, { 128, 0, 0 }) && matches(10, 4, { 128, 0, 0 }),
+                  "concave polygon fills both arms with alpha and captures points by value");
+            check(matches(10, 10, { 0, 0, 0 }), "concave polygon leaves its notch unfilled");
+            check(matches(20, 10, { 0, 255, 0 }) && matches(28, 4, { 0, 255, 0 })
+                      && matches(26, 10, { 0, 0, 0 }),
+                  "opposite winding, a closing point, and collinear vertices are supported");
+            check(matches(0, 20, { 0, 0, 255 }) && matches(10, 28, { 0, 0, 0 }),
+                  "triangles are filled and clipped to the window");
+            inspected = true;
+            return {};
+        }
+    };
+    const auto rendered = backend->render(frame);
+    if (!rendered)
+    {
+        std::cerr << rendered.error() << '\n';
+    }
+    check(rendered.has_value() && inspected, "filled polygons render through factories and custom operations");
+    inspected = false;
+    check(backend->render(frame).has_value() && inspected, "a triangulated polygon can be rendered in multiple frames");
+
+    auto moved_model = std::move(*model);
+    const auto moved_from = backend->render({ xix::fill_polygon(*model, {}) });
+    check(!moved_from && moved_from.error().operation == "fill polygon", "moved-from polygon models are rejected");
+    check(backend->render({ xix::fill_polygon(moved_model, {}) }).has_value(), "moved polygon models remain usable");
+    check(backend->render({ [&](xix::drawing_context_t& context) { return context.fill_polygon(moved_model, {}); } })
+              .has_value(),
+          "custom drawing operations render triangulated models");
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    const std::vector<std::vector<xix::point_t<float>>> invalid{
+        {}, { { 0, 0 }, { 1, 1 } }, { { 0, 0 }, { nan, 1 }, { 1, 0 } },
+        { { 0, 0 }, { 1, infinity }, { 1, 0 } }, { { 0, 0 }, { 1, 1 }, { 2, 2 } },
+        { { 0, 0 }, { 4, 4 }, { 0, 4 }, { 4, 0 } },
+        { { 0, 0 }, { 5, 5 }, { 0, 4 }, { 4, 0 } },
+        { { 0, 0 }, { 4, 0 }, { 4, 4 }, { 0, 0 }, { 0, 4 } },
+        { { 0, 0 }, { 4, 0 }, { 2, 0 }, { 2, 4 }, { 0, 4 } }
+    };
+    for (const auto& outline : invalid)
+    {
+        const auto result = backend->render({ xix::fill_polygon(outline, {}) });
+        check(!result && result.error().operation == "fill polygon", "invalid polygon geometry is rejected");
+    }
+}
+
 void test_texture_loading()
 {
     struct assets_t
@@ -659,6 +769,121 @@ void test_texture_loading()
     check(!remove_error, "temporary texture file is removed");
 }
 
+void test_table_logic()
+{
+    xix::table_options_t options{ .bounds = { { 4, 4 }, { 100, 80 } },
+                                  .columns = { { "Name", 45 }, { "Value", 45 } },
+                                  .style = { .header_height = 20, .row_height = 20, .scrollbar_width = 10 } };
+    auto table = xix::table_t::create(
+        options, { { "z", "0" }, { "b", "1" }, { "a", "2" }, { "c", "3" }, { "e", "4" }, { "d", "5" } });
+    check(table.has_value(), "table is created without a renderer");
+    if (!table)
+    {
+        return;
+    }
+    const auto click = [&](float x, float y)
+    { return table->handle_event(xix::pointer_button_changed_t{ 1, true, 1, { x, y } }); };
+    check(click(8, 25).value_or(false) && table->selected_row() == 0, "row clicks select the original row index");
+    check(click(8, 8).value_or(false) && table->sort_column() == 0 && table->sort_ascending(),
+          "header click sorts ascending");
+    check(table->selected_row() == 0, "sorting preserves the selected source row");
+    check(click(8, 25).value_or(false) && table->selected_row() == 2, "selection maps sorted rows to source indices");
+    check(click(8, 8).value_or(false) && !table->sort_ascending(), "clicking the same header reverses sorting");
+    check(click(8, 25).value_or(false) && table->selected_row() == 0, "descending order changes the displayed row");
+
+    check(!table->handle_event(xix::pointer_scrolled_t{ { 0, -1 }, { 200, 200 } }).value_or(true)
+              && table->scroll_offset() == 0,
+          "wheel events outside the table are not consumed");
+    check(table->handle_event(xix::pointer_scrolled_t{ { 0, -1 }, { 8, 30 } }).value_or(false)
+              && table->scroll_offset() == 60,
+          "wheel scrolling clamps to the last row");
+    check(click(8, 25).value_or(false) && table->selected_row() == 3, "selection accounts for the scroll offset");
+    check(table->set_bounds({ { 4, 4 }, { 100, 100 } }).has_value() && table->scroll_offset() == 40,
+          "resizing clamps the scroll offset to the new viewport");
+    check(!table->set_bounds({ { 4, 4 }, { 10, 80 } }) && table->scroll_offset() == 40,
+          "invalid bounds leave table state unchanged");
+    check(table->set_bounds(options.bounds).has_value(), "table bounds can be restored");
+    std::ignore = table->handle_event(xix::pointer_scrolled_t{ { 0, -1 }, { 8, 30 } });
+    check(click(99, 80).value_or(false), "scrollbar thumb can be pressed");
+    check(table->handle_event(xix::pointer_moved_t{ { 99, 24 } }).value_or(false) && table->scroll_offset() == 0,
+          "dragging the scrollbar reaches the top");
+    check(table->handle_event(xix::pointer_button_changed_t{ 1, false, 1, { 200, 200 } }).value_or(false),
+          "scrollbar drag ends on release outside the table");
+    check(!table->handle_event(xix::pointer_moved_t{ { 99, 80 } }).value_or(true),
+          "pointer motion is not consumed after release");
+    check(!table->handle_event(xix::pointer_scrolled_t{
+              { 0, std::numeric_limits<float>::quiet_NaN() }, { 8, 30 } }),
+          "nonfinite scroll input returns an error");
+
+    check(!table->set_rows({ { "incomplete" } }) && table->selected_row() == 3,
+          "invalid replacement rows leave the table unchanged");
+    check(table->set_rows({ { "b", "1" }, { "a", "2" } }).has_value() && !table->selected_row()
+              && table->scroll_offset() == 0,
+          "replacing rows resets selection and scrolling");
+
+    check(!table->handle_event(xix::window_resized_t{ { 300, 200 } }).value_or(true)
+              && table->bounds().extent.width == 100,
+          "tables without a layout ignore window resizing");
+    options.layout = xix::fill_window(5, 6, 7, 8);
+    auto resizable = xix::table_t::create(options, { { "a", "1" }, { "b", "2" }, { "c", "3" }, { "d", "4" } });
+    check(resizable.has_value(), "table with a layout is created");
+    if (resizable)
+    {
+        std::ignore = resizable->handle_event(xix::pointer_scrolled_t{ { 0, -1 }, { 8, 30 } });
+        const auto scrolled = resizable->scroll_offset();
+        const auto bounds = resizable->bounds();
+        check(scrolled == 20 && !resizable->handle_event(xix::window_resized_t{ { 300, 200 } }).value_or(true)
+                  && bounds.location.x == 4 && resizable->bounds().location.x == 5
+                  && resizable->bounds().location.y == 6 && resizable->bounds().extent.width == 288
+                  && resizable->bounds().extent.height == 186 && resizable->scroll_offset() == 0,
+              "window resizing applies the layout without consuming the event and clamps scrolling");
+        check(resizable->handle_event(xix::window_resized_t{ { 1, 1 } }).has_value()
+                  && resizable->bounds().extent.width == 11 && resizable->bounds().extent.height == 21,
+              "tiny windows clamp the table to its minimum usable size");
+    }
+    check(click(8, 25).value_or(false) && table->selected_row() == 0,
+          "replacement rows retain the descending sort");
+    check(table->set_rows({}).has_value() && click(8, 25).value_or(false) && !table->selected_row(),
+          "empty tables accept row clicks without selecting");
+    auto keyed = xix::table_t::create(
+        options, { { "a", "" }, { "b", "" }, { "c", "" }, { "d", "" }, { "e", "" }, { "f", "" } });
+    check(keyed.has_value(), "keyboard table is created");
+    if (keyed)
+    {
+        const auto key = [&](std::uint32_t keycode, bool pressed = true)
+        { return keyed->handle_event(xix::key_changed_t{ keycode, pressed, false }).value_or(false); };
+        const auto press = [&](float y, std::uint8_t clicks = 1)
+        { return keyed->handle_event(xix::pointer_button_changed_t{ 1, true, clicks, { 8, y } }).value_or(false); };
+        check(!key(xix::keycodes::down) && !keyed->selected_row(), "unfocused tables ignore keys");
+        check(press(25) && keyed->focused() && keyed->selected_row() == 0, "clicking a row focuses the table");
+        check(key(xix::keycodes::down) && keyed->selected_row() == 1, "Down selects the next row");
+        check(key(xix::keycodes::end) && keyed->selected_row() == 5 && keyed->scroll_offset() == 60,
+              "End selects the last row and scrolls it into view");
+        check(key(xix::keycodes::home) && keyed->selected_row() == 0 && keyed->scroll_offset() == 0,
+              "Home selects the first row and scrolls it into view");
+        check(key(xix::keycodes::page_down) && keyed->selected_row() == 3 && keyed->scroll_offset() == 20,
+              "PageDown moves by the visible row count and keeps the row visible");
+        check(key(xix::keycodes::page_up) && keyed->selected_row() == 0 && keyed->scroll_offset() == 0,
+              "PageUp moves back by a page");
+        check(key(xix::keycodes::up) && keyed->selected_row() == 0, "Up stops at the first row");
+        check(!key(xix::keycodes::down, false) && !key('a'), "releases and unrelated keys are not consumed");
+        check(key(xix::keycodes::enter) && keyed->activated_row() == 0, "Enter activates the selected row");
+        check(key(xix::keycodes::down) && !keyed->activated_row(), "activation lasts for a single event");
+        check(press(65, 2) && keyed->selected_row() == 2 && keyed->activated_row() == 2,
+              "double clicking a row activates it");
+        check(!keyed->handle_event(xix::pointer_button_changed_t{ 1, true, 1, { 200, 200 } }).value_or(true)
+                  && !keyed->focused() && !key(xix::keycodes::down) && keyed->selected_row() == 2,
+              "clicking outside removes keyboard focus");
+        keyed->set_focused(true);
+        check(key(xix::keycodes::keypad_enter) && keyed->activated_row() == 2, "focus can be set by the application");
+        check(keyed->set_rows({}).has_value() && !key(xix::keycodes::down) && !key(xix::keycodes::enter),
+              "empty tables do not consume navigation keys");
+    }
+    check(!xix::table_t::create(options, { { "missing cell" } }), "row lengths must match the column count");
+    options.style.row_height = 0;
+    check(!xix::table_t::create(options, {}), "invalid table geometry is rejected");
+}
+
 void test_fonts()
 {
     const auto initial_ttf = TTF_WasInit();
@@ -718,6 +943,106 @@ void test_fonts()
             const auto invalid = backend->render({ xix::draw_text(*retained_font, "text", location, {}) });
             check(!invalid && invalid.error().operation == "draw text", "nonfinite text locations are rejected");
         }
+
+        xix::table_options_t table_options{ .bounds = { { 0, 0 }, { 80, 50 } },
+                                            .columns = { { "", 35 }, { "", 33 } },
+                                            .style = { .header_height = 16,
+                                                       .row_height = 14,
+                                                       .padding = 0,
+                                                       .scrollbar_width = 12,
+                                                       .wheel_rows = 0.5F,
+                                                       .background = { 10, 20, 30 },
+                                                       .header_background = { 40, 50, 60 } } };
+        auto table = xix::table_t::create(table_options, { { "WWWWWWWW", "" }, { "", "" }, { "", "" }, { "", "" } });
+        check(table.has_value(), "rendering table is created");
+        if (table)
+        {
+            std::ignore = table->handle_event(xix::pointer_scrolled_t{ { 0, -1 }, { 5, 20 } });
+            auto frame = table->view(*retained_font);
+            frame.insert(frame.begin(), xix::clear({ 80, 0, 80 }));
+            frame.push_back(xix::draw_point({ 90, 40 }, { 255, 0, 0 }));
+            bool inspected_table = false;
+            frame.push_back([&](xix::drawing_context_t&) -> xix::result_t<>
+            {
+                int count{};
+                auto windows = SDL_GetWindows(&count);
+                auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+                SDL_free(windows);
+                if (!renderer)
+                {
+                    return xix::error({ "inspect table", SDL_GetError() });
+                }
+                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+                    SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface
+                };
+                if (!pixels)
+                {
+                    return xix::error({ "SDL_RenderReadPixels", SDL_GetError() });
+                }
+                bool header_clean = true;
+                bool next_cell_clean = true;
+                bool has_text = false;
+                for (int y = 0; y < 16; ++y)
+                {
+                    for (int x = 0; x < 68; ++x)
+                    {
+                        const auto pixel = read_pixel(pixels.get(), { x, y });
+                        header_clean = header_clean && pixel && compare(*pixel, { 40, 50, 60 });
+                    }
+                }
+                for (int y = 16; y < 30; ++y)
+                {
+                    for (int x = 0; x < 35; ++x)
+                    {
+                        const auto pixel = read_pixel(pixels.get(), { x, y });
+                        has_text = has_text || (pixel && pixel->red > 100);
+                    }
+                    for (int x = 35; x < 68; ++x)
+                    {
+                        const auto pixel = read_pixel(pixels.get(), { x, y });
+                        next_cell_clean = next_cell_clean && pixel && compare(*pixel, { 10, 20, 30 });
+                    }
+                }
+                const auto outside = read_pixel(pixels.get(), { 85, 40 });
+                const auto point = read_pixel(pixels.get(), { 90, 40 });
+                check(header_clean && next_cell_clean && has_text,
+                      "partially scrolled text renders and is clipped to its row and column");
+                check(outside && compare(*outside, { 80, 0, 80 }) && point && compare(*point, { 255, 0, 0 }),
+                      "table stays within its bounds and restores clipping for later operations");
+                inspected_table = true;
+                return {};
+            });
+            const auto rendered_table = backend->render(frame);
+            check(rendered_table.has_value() && inspected_table, "table view renders with a loaded font");
+        }
+        bool clip_restored = false;
+        const auto clip_test = backend->render({ [&](xix::drawing_context_t& context) -> xix::result_t<>
+        {
+            int count{};
+            auto windows = SDL_GetWindows(&count);
+            auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+            SDL_free(windows);
+            if (!renderer)
+            {
+                return xix::error({ "inspect clipping", SDL_GetError() });
+            }
+            const SDL_Rect original{ 20, 20, 5, 5 };
+            if (!SDL_SetRenderClipRect(renderer, &original))
+            {
+                return xix::error({ "SDL_SetRenderClipRect", SDL_GetError() });
+            }
+            const auto clipped = context.draw_text_clipped(*loaded, "invalid font", { 0, 0 }, {}, { { 0, 0 }, { 5, 5 } });
+            SDL_Rect current{};
+            const bool read = SDL_GetRenderClipRect(renderer, &current);
+            clip_restored = !clipped && read && SDL_RenderClipEnabled(renderer) && current.x == original.x
+                            && current.y == original.y && current.w == original.w && current.h == original.h;
+            if (!SDL_SetRenderClipRect(renderer, nullptr))
+            {
+                return xix::error({ "SDL_SetRenderClipRect", SDL_GetError() });
+            }
+            return {};
+        } });
+        check(clip_test.has_value() && clip_restored, "clipped text restores an existing clip after drawing fails");
 
         const std::string expected_text = "Hello \xc3\xa9";
         std::string captured_text = expected_text;
@@ -884,6 +1209,8 @@ int main()
 
     test_drawing();
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "drawing tests release SDL resources");
+    test_filled_polygons();
+    test_table_logic();
     test_texture_loading();
     test_fonts();
     test_mobile_events();
