@@ -1,10 +1,10 @@
 #pragma once
 
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 #include <xix/drawing_context.hpp>
+#include <xix/widget.hpp>
 
 namespace xix
 {
@@ -15,19 +15,7 @@ struct table_column_t
     float width{};
 };
 
-// Maps the window extent reported by window_resized_t to table bounds.
-using table_layout_t = std::function<result_t<rectangle_t<float>>(extent_t<float> window)>;
-
-inline auto fill_window(float left, float top, float right, float bottom) -> table_layout_t
-{
-    return [=](extent_t<float> window) -> result_t<rectangle_t<float>>
-    { return rectangle_t<float>{ { left, top }, { window.width - left - right, window.height - top - bottom } }; };
-}
-
-inline auto fill_window(float margin = 0) -> table_layout_t
-{
-    return fill_window(margin, margin, margin, margin);
-}
+using table_layout_t = widget_layout_t;
 
 struct table_style_t
 {

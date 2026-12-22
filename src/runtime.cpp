@@ -272,6 +272,24 @@ auto drawing_context_t::draw_line(point_t<float> from, point_t<float> to, color_
     return {};
 }
 
+auto font_t::measure(const std::string& text) const -> result_t<extent_t<float>>
+{
+    if (!impl_)
+    {
+        return error(error_t{ "measure text", "Font handle is empty" });
+    }
+    if (text.empty())
+    {
+        return extent_t<float>{ 0, static_cast<float>(TTF_GetFontHeight(impl_->font.get())) };
+    }
+    int width{}, height{};
+    if (!TTF_GetStringSize(impl_->font.get(), text.c_str(), text.size(), &width, &height))
+    {
+        return error(sdl_error("TTF_GetStringSize"));
+    }
+    return extent_t<float>{ static_cast<float>(width), static_cast<float>(height) };
+}
+
 auto drawing_context_t::draw_text(const font_t& font, const std::string& text, point_t<float> location, color_t color)
     -> result_t<>
 {

@@ -65,6 +65,9 @@ public:
     font_t(font_t&&) noexcept = default;
     font_t& operator=(font_t&&) noexcept = default;
 
+    // Size of the rendered single-line text in pixels.
+    auto measure(const std::string& text) const -> result_t<extent_t<float>>;
+
 private:
     friend class drawing_context_t;
     friend class detail::runtime_t;

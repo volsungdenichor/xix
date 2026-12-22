@@ -207,7 +207,8 @@ Unhandled keys, key releases and keys pressed while unfocused or in an empty tab
 consumed. `xix::keycodes` names the SDL3 keycodes for these keys.
 
 To make the table follow the window, set `table_options_t::layout` to a
-function mapping the window extent to table bounds. `xix::fill_window(margin)`
+function mapping the window extent to table bounds (`xix::widget_layout_t`
+from `<xix/widget.hpp>`, shared by all widgets). `xix::fill_window(margin)`
 and `xix::fill_window(left, top, right, bottom)` fill the window minus margins:
 
 ```cpp
@@ -227,6 +228,34 @@ returns the current bounds. The layout returns `result_t`, so errors are
 forwarded from `handle_event`. `xix::layout::area_of(tree, "table")` builds a
 layout from a named area of a layout tree; `examples/table.cpp` uses one to
 place a title, the table and a status line.
+
+### Button
+
+`xix::button_t` is a renderer-free push button following the same pattern as
+the table: store it in the model, pass events to `handle_event` and draw
+`view(font)`.
+
+```cpp
+auto ok = xix::button_t::create({ .label = "OK", .layout = xix::layout::area_of(tree, "ok") });
+// update:
+auto consumed = model.ok.handle_event(event);  // result_t<bool>
+if (model.ok.clicked()) { /* react */ }
+```
+
+Pressing button 1 inside the button focuses and arms it; releasing inside
+clicks it, releasing outside cancels the click. While armed, the button
+captures pointer motion and the release. Pressing outside removes focus and is
+not consumed. Keyboard actions are handled only while the button is focused:
+Space arms it and clicks on release, Enter and keypad Enter click on press; key
+repeats are consumed but never click. Losing window focus or calling
+`set_focused(false)` cancels a pending press. `clicked()` is set by the
+`handle_event` call that clicked and cleared by the next call. `focused()`,
+`hovered()` and `pressed()` expose the visual state, and `button_style_t`
+configures padding and the normal, hovered, pressed, text and focus-outline
+colors. The label is centred and clipped to the padded bounds. Bounds and
+padding must be finite and nonnegative. As with the table, `layout` is applied
+on `window_resized_t` without consuming the event. `examples/table.cpp` uses a
+button to clear the opened item.
 
 ### Two-phase assets
 
@@ -283,6 +312,8 @@ anti-aliasing and alpha blending. The factory captures the string and font by
 value; the same method is available on `drawing_context_t` for custom operations.
 Empty text is a no-op; invalid locations and moved-from font handles return
 errors. Loading and rendering errors propagate through `run()` unchanged.
+`font.measure(text)` returns the rendered size of a line as `extent_t<float>`
+(the font height for empty text), e.g. for centring labels.
 Font handles retain their source bytes and stream, so destroying the source
 object does not invalidate a materialized font. Font handles keep SDL_ttf
 initialized until the last copy is destroyed, and

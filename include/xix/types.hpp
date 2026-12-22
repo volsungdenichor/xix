@@ -89,6 +89,7 @@ struct quit_requested_t
 namespace keycodes
 {
 inline constexpr std::uint32_t enter = 0x0000000d;
+inline constexpr std::uint32_t space = 0x00000020;
 inline constexpr std::uint32_t home = 0x4000004a;
 inline constexpr std::uint32_t page_up = 0x4000004b;
 inline constexpr std::uint32_t end = 0x4000004d;

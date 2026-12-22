@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <xix/xix.hpp>
 
@@ -14,6 +15,7 @@ namespace
 struct model_t
 {
     xix::table_t table;
+    xix::button_t clear;
     xix::layout::areas_t areas;
     std::optional<std::size_t> activated;
 };
@@ -21,7 +23,13 @@ struct model_t
 auto screen_layout() -> xix::layout::node_t
 {
     using namespace xix::layout;
-    return inset(20, column({ fixed(24, leaf("title")), flex(leaf("table")), fixed(24, leaf("status")) }, 8));
+    return inset(
+        20,
+        column(
+            { fixed(24, leaf("title")),
+              flex(leaf("table")),
+              fixed(28, row({ flex(leaf("status")), fixed(100, leaf("clear")) }, 8)) },
+            8));
 }
 
 }  // namespace
@@ -54,8 +62,14 @@ int main(int argc, char** argv)
         std::cerr << table.error() << '\n';
         return 1;
     }
+    auto clear = xix::button_t::create({ .label = "Clear", .layout = xix::layout::area_of(screen_layout(), "clear") });
+    if (!clear)
+    {
+        std::cerr << clear.error() << '\n';
+        return 1;
+    }
     xix::program_t<model_t, xix::event_t, xix::font_t> app{
-        .initial_model = { std::move(*table), {}, {} },
+        .initial_model = { .table = std::move(*table), .clear = std::move(*clear), .areas = {}, .activated = {} },
         .to_message = [](const xix::event_t& event) -> std::optional<xix::event_t> { return event; },
         .update = [](model_t model, const xix::event_t& event) -> xix::transition_t<model_t>
         {
@@ -72,7 +86,16 @@ int main(int argc, char** argv)
                 check(areas);
                 model.areas = std::move(*areas);
             }
-            check(model.table.handle_event(event));
+            const auto consumed = model.clear.handle_event(event);
+            check(consumed);
+            if (!*consumed)
+            {
+                check(model.table.handle_event(event));
+            }
+            if (model.clear.clicked())
+            {
+                model.activated.reset();
+            }
             if (const auto activated = model.table.activated_row())
             {
                 model.activated = activated;
@@ -102,6 +125,8 @@ int main(int argc, char** argv)
             text("status", std::move(status));
             auto table_scene = model.table.view(font);
             scene.insert(scene.end(), table_scene.begin(), table_scene.end());
+            auto clear_scene = model.clear.view(font);
+            scene.insert(scene.end(), clear_scene.begin(), clear_scene.end());
             return scene;
         },
         .load_assets = [source = std::move(*font)](xix::asset_loader_t& loader) { return loader.create_font(source, 16); }

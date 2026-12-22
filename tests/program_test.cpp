@@ -2,6 +2,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 
 #include <xix/xix.hpp>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -13,7 +14,7 @@
 
 #include "xix/types.hpp"
 
-static_assert(xix::keycodes::enter == SDLK_RETURN && xix::keycodes::keypad_enter == SDLK_KP_ENTER
+static_assert(xix::keycodes::enter == SDLK_RETURN && xix::keycodes::space == SDLK_SPACE && xix::keycodes::keypad_enter == SDLK_KP_ENTER
               && xix::keycodes::home == SDLK_HOME && xix::keycodes::end == SDLK_END
               && xix::keycodes::page_up == SDLK_PAGEUP && xix::keycodes::page_down == SDLK_PAGEDOWN
               && xix::keycodes::up == SDLK_UP && xix::keycodes::down == SDLK_DOWN && xix::keycodes::left == SDLK_LEFT
@@ -884,6 +885,69 @@ void test_table_logic()
     check(!xix::table_t::create(options, {}), "invalid table geometry is rejected");
 }
 
+void test_button_logic()
+{
+    using xix::key_changed_t;
+    using xix::pointer_button_changed_t;
+    namespace keys = xix::keycodes;
+    check(!xix::button_t::create({ .bounds = { { 0, 0 }, { -1, 10 } } }), "negative button extent is rejected");
+    check(!xix::button_t::create({ .bounds = { { 0, 0 }, { 10, 10 } }, .style = { .padding = -1 } }),
+          "negative button padding is rejected");
+    auto button = xix::button_t::create({ .bounds = { { 10, 10 }, { 40, 20 } }, .label = "OK" });
+    check(button.has_value(), "button is created without a renderer");
+    if (!button)
+    {
+        return;
+    }
+    const auto handle = [&](const xix::event_t& event) { return button->handle_event(event).value_or(false); };
+    const auto press = [&](float x, float y, bool pressed)
+    { return handle(pointer_button_changed_t{ 1, pressed, 1, { x, y } }); };
+    const auto key = [&](std::uint32_t code, bool pressed, bool repeat = false)
+    { return handle(key_changed_t{ code, pressed, repeat }); };
+
+    check(!key(keys::enter, true) && !button->clicked(), "unfocused buttons ignore keys");
+    check(press(20, 20, true) && button->focused() && button->pressed() && !button->clicked(),
+          "pressing inside focuses and arms the button");
+    check(press(20, 20, false) && button->clicked() && !button->pressed(), "releasing inside clicks");
+    check(!handle(xix::pointer_moved_t{ { 0, 0 } }) && !button->clicked(), "clicked lasts for a single event");
+
+    check(press(20, 20, true), "second press is consumed");
+    check(handle(xix::pointer_moved_t{ { 100, 100 } }) && !button->hovered() && !button->pressed(),
+          "dragging away is captured and shows the button as released");
+    check(press(100, 100, false) && !button->clicked(), "releasing outside cancels the click");
+
+    check(key(keys::space, true) && button->pressed() && !button->clicked(), "space arms a focused button");
+    check(key(keys::space, true, true) && !button->clicked(), "space repeats are consumed without clicking");
+    check(key(keys::space, false) && button->clicked(), "releasing space clicks");
+    check(!key(keys::space, false) && !button->clicked(), "a stray space release does nothing");
+    check(key(keys::enter, true) && button->clicked(), "enter clicks on press");
+    check(key(keys::keypad_enter, true, true) && !button->clicked(), "enter repeats do not click");
+    check(!key(keys::left, true), "unrelated keys are not consumed");
+
+    check(key(keys::space, true) && !handle(xix::window_focus_changed_t{ false }) && !button->pressed(),
+          "losing window focus cancels a press");
+    check(!key(keys::space, false) && !button->clicked(), "a cancelled space press does not click");
+
+    check(!press(100, 100, true) && !button->focused(), "pressing outside removes focus");
+    check(!key(keys::enter, true) && !button->clicked(), "keys are ignored after focus is lost");
+    button->set_focused(true);
+    check(key(keys::space, true), "set_focused enables keyboard handling");
+    button->set_focused(false);
+    check(!button->pressed() && !key(keys::space, false) && !button->clicked(), "unfocusing cancels a key press");
+
+    auto laid_out = xix::button_t::create(
+        { .layout = [](xix::extent_t<float> window) -> xix::result_t<xix::rectangle_t<float>>
+        { return xix::rectangle_t<float>{ { window.width - 50, window.height - 30 }, { 40, 20 } }; } });
+    check(laid_out.has_value(), "button with layout is created");
+    if (laid_out)
+    {
+        const auto resized = laid_out->handle_event(xix::window_resized_t{ { 200, 100 } });
+        check(resized.has_value() && !*resized && laid_out->bounds().location.x == 150
+                  && laid_out->bounds().location.y == 70,
+              "button layout is applied on resize without consuming the event");
+    }
+}
+
 void test_fonts()
 {
     const auto initial_ttf = TTF_WasInit();
@@ -1014,6 +1078,66 @@ void test_fonts()
             });
             const auto rendered_table = backend->render(frame);
             check(rendered_table.has_value() && inspected_table, "table view renders with a loaded font");
+        }
+        check(!loaded->measure("text"), "measuring with a moved-from font is rejected");
+        const auto measured = retained_font->measure("text");
+        const auto empty_measure = retained_font->measure("");
+        check(measured && measured->width > 0 && measured->height > 0 && empty_measure
+                  && empty_measure->width == 0 && empty_measure->height == measured->height,
+              "font measures text extents");
+        auto button = xix::button_t::create({ .bounds = { { 0, 0 }, { 60, 30 } },
+                                              .label = "WW",
+                                              .style = { .background = { 10, 20, 30 },
+                                                         .text = { 255, 255, 255 },
+                                                         .focus_outline = { 0, 255, 0 } } });
+        if (button)
+        {
+            button->set_focused(true);
+            auto frame = button->view(*retained_font);
+            bool inspected_button = false;
+            frame.push_back([&](xix::drawing_context_t&) -> xix::result_t<>
+            {
+                int count{};
+                auto windows = SDL_GetWindows(&count);
+                auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+                SDL_free(windows);
+                if (!renderer)
+                {
+                    return xix::error({ "inspect button", SDL_GetError() });
+                }
+                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+                    SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface
+                };
+                if (!pixels)
+                {
+                    return xix::error({ "SDL_RenderReadPixels", SDL_GetError() });
+                }
+                float sum_x = 0;
+                int text_pixels = 0;
+                for (int y = 1; y < 29; ++y)
+                {
+                    for (int x = 1; x < 59; ++x)
+                    {
+                        const auto pixel = read_pixel(pixels.get(), { x, y });
+                        if (pixel && pixel->red > 128)
+                        {
+                            sum_x += static_cast<float>(x);
+                            ++text_pixels;
+                        }
+                    }
+                }
+                const auto outline = read_pixel(pixels.get(), { 0, 15 });
+                const auto centre = text_pixels > 0 ? sum_x / static_cast<float>(text_pixels) : 0;
+                check(text_pixels > 0 && std::abs(centre - 30) < 4, "button label renders centred");
+                check(outline && compare(*outline, { 0, 255, 0 }), "focused button draws its outline");
+                inspected_button = true;
+                return {};
+            });
+            check(backend->render(frame).has_value() && inspected_button, "button view renders with a loaded font");
+        }
+        else
+        {
+            check(false, "rendering button is created");
         }
         bool clip_restored = false;
         const auto clip_test = backend->render({ [&](xix::drawing_context_t& context) -> xix::result_t<>
@@ -1211,6 +1335,7 @@ int main()
     check(SDL_WasInit(SDL_INIT_VIDEO) == 0, "drawing tests release SDL resources");
     test_filled_polygons();
     test_table_logic();
+    test_button_logic();
     test_texture_loading();
     test_fonts();
     test_mobile_events();
