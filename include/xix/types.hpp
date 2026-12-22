@@ -88,8 +88,12 @@ struct quit_requested_t
 // SDL3 keycode values for keys that xix widgets handle.
 namespace keycodes
 {
+inline constexpr std::uint32_t backspace = 0x00000008;
+inline constexpr std::uint32_t tab = 0x00000009;
 inline constexpr std::uint32_t enter = 0x0000000d;
+inline constexpr std::uint32_t escape = 0x0000001b;
 inline constexpr std::uint32_t space = 0x00000020;
+inline constexpr std::uint32_t del = 0x0000007f;
 inline constexpr std::uint32_t home = 0x4000004a;
 inline constexpr std::uint32_t page_up = 0x4000004b;
 inline constexpr std::uint32_t end = 0x4000004d;

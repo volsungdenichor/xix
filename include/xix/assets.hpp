@@ -34,6 +34,7 @@ public:
 
 private:
     friend class detail::runtime_t;
+    friend class font_t;
     struct implementation_t;
     explicit font_source_t(std::shared_ptr<implementation_t> impl) : impl_(std::move(impl)) { }
     std::shared_ptr<implementation_t> impl_;
@@ -64,6 +65,10 @@ public:
     font_t& operator=(const font_t&) noexcept = default;
     font_t(font_t&&) noexcept = default;
     font_t& operator=(font_t&&) noexcept = default;
+
+    // Fonts do not need a window or renderer, so they can be created before run(), e.g. for widgets that
+    // measure text while handling events. asset_loader_t::create_font is equivalent.
+    static auto create(const font_source_t& source, float point_size) -> result_t<font_t>;
 
     // Size of the rendered single-line text in pixels.
     auto measure(const std::string& text) const -> result_t<extent_t<float>>;

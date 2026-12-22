@@ -19,6 +19,7 @@ using table_layout_t = widget_layout_t;
 
 struct table_style_t
 {
+    // Zero hides the header (and with it sorting by clicking).
     float header_height{ 28 };
     float row_height{ 24 };
     float padding{ 4 };
@@ -54,6 +55,8 @@ public:
     auto view(const font_t& font) const -> scene_t;
 
     auto selected_row() const -> std::optional<std::size_t> { return selected_; }
+    // Selects a source row (or clears the selection) and scrolls it into view.
+    auto set_selected_row(std::optional<std::size_t> row) -> result_t<>;
     // Source row activated by Enter or a double click during the last handle_event call.
     auto activated_row() const -> std::optional<std::size_t> { return activated_; }
     auto focused() const -> bool { return focused_; }

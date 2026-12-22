@@ -14,6 +14,8 @@
 
 #include "xix/types.hpp"
 
+static_assert(xix::keycodes::backspace == SDLK_BACKSPACE && xix::keycodes::tab == SDLK_TAB
+              && xix::keycodes::escape == SDLK_ESCAPE && xix::keycodes::del == SDLK_DELETE);
 static_assert(xix::keycodes::enter == SDLK_RETURN && xix::keycodes::space == SDLK_SPACE && xix::keycodes::keypad_enter == SDLK_KP_ENTER
               && xix::keycodes::home == SDLK_HOME && xix::keycodes::end == SDLK_END
               && xix::keycodes::page_up == SDLK_PAGEUP && xix::keycodes::page_down == SDLK_PAGEDOWN
@@ -948,6 +950,149 @@ void test_button_logic()
     }
 }
 
+void test_list_box_and_modal()
+{
+    check(
+        !xix::list_box_t::create({ .bounds = { { 0, 0 }, { 100, 60 } }, .items = { "a" }, .selected = 1 }),
+        "list box rejects an out-of-range initial selection");
+    auto list = xix::list_box_t::create(
+        { .bounds = { { 0, 0 }, { 100, 60 } }, .items = { "red", "green", "blue", "cyan" }, .style = { .row_height = 20 } });
+    check(list.has_value(), "list box is created without a renderer");
+    if (list)
+    {
+        const auto handle = [&](const xix::event_t& event) { return list->handle_event(event).value_or(false); };
+        check(
+            handle(xix::pointer_button_changed_t{ 1, true, 1, { 5, 25 } }) && list->selected() == 1
+                && list->selection_changed() && list->focused() && *list->selected_item() == "green",
+            "clicking the first rows selects items without a header");
+        check(
+            handle(xix::key_changed_t{ xix::keycodes::down, true }) && list->selected() == 2 && list->selection_changed(),
+            "keyboard navigation changes the selection");
+        check(
+            handle(xix::key_changed_t{ xix::keycodes::enter, true }) && list->chosen() == 2 && !list->selection_changed(),
+            "enter chooses the selected item");
+        check(!handle(xix::tick_t{}) && !list->chosen(), "chosen lasts for a single event");
+        check(
+            list->set_selected(3).has_value() && list->selected() == 3 && list->bounds().extent.height == 60,
+            "set_selected selects programmatically");
+        check(!list->set_selected(4), "set_selected rejects out-of-range indices");
+        check(
+            list->set_items({ "x" }).has_value() && !list->selected() && list->items().size() == 1,
+            "set_items replaces items and clears the selection");
+    }
+
+    check(!xix::modal_t::create({ .extent = { -1, 10 } }), "modal rejects negative extents");
+    auto modal = xix::modal_t::create(
+        { .title = "Dialog", .extent = { 200, 100 }, .style = { .title_height = 20, .padding = 10 } });
+    check(modal.has_value(), "modal is created");
+    if (!modal)
+    {
+        return;
+    }
+    const auto handle = [&](const xix::event_t& event) { return modal->handle_event(event).value_or(true); };
+    check(!handle(xix::window_resized_t{ { 400, 300 } }), "modal never blocks resizes");
+    const auto frame = modal->bounds();
+    const auto content = modal->content_bounds();
+    check(
+        frame.location.x == 100 && frame.location.y == 100 && frame.extent.width == 200,
+        "modal frame is centred in the window");
+    check(
+        content.location.x == 110 && content.location.y == 130 && content.extent.width == 180 && content.extent.height == 60,
+        "modal content excludes the title bar and padding");
+    check(
+        !handle(xix::key_changed_t{ xix::keycodes::space, true })
+            && modal->view(xix::font_t::create(*xix::font_source_t::load(XIX_TEST_FONT), 12).value()).empty(),
+        "a closed modal passes input through and draws nothing");
+    modal->open();
+    check(
+        handle(xix::key_changed_t{ xix::keycodes::space, true }) && handle(xix::pointer_moved_t{ { 0, 0 } })
+            && handle(xix::text_input_t{ "a" }) && !handle(xix::tick_t{}) && !handle(xix::window_focus_changed_t{ false }),
+        "an open modal blocks input but not ticks or focus changes");
+    auto layout = modal->content_layout(
+        xix::layout::row({ xix::layout::flex(xix::layout::leaf("a")), xix::layout::flex(xix::layout::leaf("b")) }), "b");
+    const auto placed = layout({ 400, 300 });
+    check(
+        placed && placed->location.x == 200 && placed->location.y == 130 && placed->extent.width == 90,
+        "content_layout resolves a tree inside the content area");
+    modal->close();
+    check(!modal->is_open() && !handle(xix::key_changed_t{ xix::keycodes::space, true }), "a closed modal stops blocking");
+}
+
+void test_text_field()
+{
+    auto source = xix::font_source_t::load(XIX_TEST_FONT);
+    auto font = source ? xix::font_t::create(*source, 16) : std::unexpected(source.error());
+    check(font.has_value(), "fonts can be created without a window");
+    if (!font)
+    {
+        return;
+    }
+    check(!xix::text_field_t::create(*font, { .text = "\xC0\x80" }), "text field rejects invalid UTF-8");
+    check(!xix::text_field_t::create(*font, { .text = "abc", .max_length = 2 }), "text field rejects text over max length");
+    auto field = xix::text_field_t::create(*font, { .bounds = { { 0, 0 }, { 60, 30 } }, .max_length = 12 });
+    check(field.has_value(), "text field is created");
+    if (!field)
+    {
+        return;
+    }
+    const auto handle = [&](const xix::event_t& event) { return field->handle_event(event).value_or(false); };
+    const auto key
+        = [&](std::uint32_t code, bool repeat = false) { return handle(xix::key_changed_t{ code, true, repeat }); };
+    check(
+        !handle(xix::text_input_t{ "x" }) && field->text().empty() && !field->wants_text_input(),
+        "unfocused text fields ignore text input");
+    check(
+        handle(xix::pointer_button_changed_t{ 1, true, 1, { 10, 10 } }) && field->focused() && field->wants_text_input(),
+        "clicking focuses the text field");
+    check(
+        handle(xix::text_input_t{ "a\u00e9\n" }) && field->text() == "a\u00e9" && field->changed() && field->caret() == 3,
+        "text input inserts UTF-8 and drops control characters");
+    check(key(xix::keycodes::left) && field->caret() == 1 && !field->changed(), "left moves over a whole code point");
+    check(key(xix::keycodes::del) && field->text() == "a" && field->changed(), "delete removes the next code point");
+    check(
+        key(xix::keycodes::home) && field->caret() == 0 && handle(xix::text_input_t{ "b" }) && field->text() == "ba",
+        "typing inserts at the caret");
+    check(
+        key(xix::keycodes::end) && key(xix::keycodes::backspace) && field->text() == "b",
+        "backspace removes before the caret");
+    check(
+        key('q') && !key(xix::keycodes::escape) && !key(xix::keycodes::tab) && !key(xix::keycodes::up),
+        "character keys are consumed, navigation keys outside the field are not");
+    check(key(xix::keycodes::enter) && field->submitted(), "enter submits");
+    check(key(xix::keycodes::enter, true) && !field->submitted(), "enter repeats do not submit");
+    check(
+        handle(xix::text_input_t{ "0123456789abcdef" }) && field->text() == "b0123456789a",
+        "input is truncated to the maximum length");
+    const auto inner_right = 60.F - 6;
+    check(field->caret() == field->text().size(), "caret stays at the end after inserting");
+    const auto end_width = font->measure(field->text())->width;
+    check(end_width > inner_right, "test text is wider than the field");
+    check(
+        handle(xix::pointer_button_changed_t{ 1, true, 1, { 59, 10 } }) && field->caret() == field->text().size(),
+        "clicking the right edge of scrolled text keeps the caret at the end");
+    check(
+        handle(xix::pointer_button_changed_t{ 1, true, 1, { 6, 10 } }) && field->caret() > 0
+            && field->caret() < field->text().size(),
+        "clicking the left edge of scrolled text places the caret in the middle");
+    check(
+        key(xix::keycodes::home) && handle(xix::pointer_button_changed_t{ 1, true, 1, { 6, 10 } }) && field->caret() == 0,
+        "home scrolls back so clicks map to the start");
+    check(
+        !handle(xix::pointer_button_changed_t{ 1, true, 1, { 100, 10 } }) && !field->focused() && !key(xix::keycodes::left),
+        "clicking outside removes focus and keys are ignored");
+    check(
+        field->set_text("hello").has_value() && field->caret() == 5 && !field->changed(),
+        "set_text replaces the text without reporting an edit");
+    check(!field->set_text("0123456789abc"), "set_text enforces the maximum length");
+
+    field->set_focused(true);
+    const auto caret_drawn = [&] { return field->view().size() == 4; };
+    check(caret_drawn(), "focused field draws a caret");
+    std::ignore = handle(xix::tick_t{ std::chrono::milliseconds{ 600 } });
+    check(!caret_drawn(), "caret blinks off after the blink interval");
+    check(key(xix::keycodes::left) && caret_drawn(), "editing restarts the blink");
+}
+
 void test_fonts()
 {
     const auto initial_ttf = TTF_WasInit();
@@ -1138,6 +1283,48 @@ void test_fonts()
         else
         {
             check(false, "rendering button is created");
+        }
+        auto modal = xix::modal_t::create({ .title = "Title",
+                                            .extent = { 60, 40 },
+                                            .style = { .overlay = { 0, 0, 0, 255 }, .background = { 0, 0, 200 } } });
+        auto field = xix::text_field_t::create(*retained_font, { .bounds = { { 40, 30 }, { 40, 20 } }, .text = "abc" });
+        if (modal && field)
+        {
+            modal->open();
+            std::ignore = modal->handle_event(xix::window_resized_t{ { 128, 64 } });
+            xix::scene_t frame{ xix::clear({ 255, 255, 255 }) };
+            for (auto part : { modal->view(*retained_font), field->view() })
+            {
+                frame.insert(frame.end(), part.begin(), part.end());
+            }
+            bool inspected_modal = false;
+            frame.push_back(
+                [&](xix::drawing_context_t&) -> xix::result_t<>
+                {
+                    int count{};
+                    auto windows = SDL_GetWindows(&count);
+                    auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+                    SDL_free(windows);
+                    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+                        renderer ? SDL_RenderReadPixels(renderer, nullptr) : nullptr, SDL_DestroySurface
+                    };
+                    if (!pixels)
+                    {
+                        return xix::error({ "inspect modal", SDL_GetError() });
+                    }
+                    const auto overlay = read_pixel(pixels.get(), { 2, 2 });
+                    const auto panel = read_pixel(pixels.get(), { 36, 45 });
+                    check(
+                        overlay && compare(*overlay, { 0, 0, 0 }) && panel && compare(*panel, { 0, 0, 200 }),
+                        "open modal dims the window and draws its panel");
+                    inspected_modal = true;
+                    return {};
+                });
+            check(backend->render(frame).has_value() && inspected_modal, "modal and text field render");
+        }
+        else
+        {
+            check(false, "rendering modal and text field are created");
         }
         bool clip_restored = false;
         const auto clip_test = backend->render({ [&](xix::drawing_context_t& context) -> xix::result_t<>
@@ -1336,6 +1523,8 @@ int main()
     test_filled_polygons();
     test_table_logic();
     test_button_logic();
+    test_list_box_and_modal();
+    test_text_field();
     test_texture_loading();
     test_fonts();
     test_mobile_events();

@@ -86,12 +86,9 @@ int main(int argc, char** argv)
                 check(areas);
                 model.areas = std::move(*areas);
             }
-            const auto consumed = model.clear.handle_event(event);
-            check(consumed);
-            if (!*consumed)
-            {
-                check(model.table.handle_event(event));
-            }
+            // Both widgets see every event so that clicking one removes the other's focus.
+            check(model.clear.handle_event(event));
+            check(model.table.handle_event(event));
             if (model.clear.clicked())
             {
                 model.activated.reset();

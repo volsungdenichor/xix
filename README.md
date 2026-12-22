@@ -204,7 +204,9 @@ keys select the first row, except End. Enter, keypad Enter and double clicks
 activate the selected row: `activated_row()` returns its source index after
 the `handle_event` call that activated it, and is cleared by the next call.
 Unhandled keys, key releases and keys pressed while unfocused or in an empty table are not
-consumed. `xix::keycodes` names the SDL3 keycodes for these keys.
+consumed. `xix::keycodes` names the SDL3 keycodes for these keys. `set_selected_row(row)`
+selects a source row (or clears the selection with `std::nullopt`) and scrolls
+it into view. A `header_height` of zero hides the header.
 
 To make the table follow the window, set `table_options_t::layout` to a
 function mapping the window extent to table bounds (`xix::widget_layout_t`
@@ -256,6 +258,85 @@ colors. The label is centred and clipped to the padded bounds. Bounds and
 padding must be finite and nonnegative. As with the table, `layout` is applied
 on `window_resized_t` without consuming the event. `examples/table.cpp` uses a
 button to clear the opened item.
+
+When several widgets share the screen, pass every event to all of them rather
+than stopping at the first one that consumes it: a click inside one widget must
+also reach the others so they lose focus. Focus is exclusive and widgets do not
+overlap, so only one of them reacts.
+
+### Text field
+
+`xix::text_field_t` is a single-line UTF-8 text field. Placing the caret on a
+click and scrolling it into view measure text while handling events, so the
+field takes a `font_t` when it is created and `view()` takes no font. Create the
+font before `run()` with `xix::font_t::create(source, point_size)`; it does not
+need a window.
+
+```cpp
+auto font = xix::font_t::create(source, 16);
+auto name = xix::text_field_t::create(*font, { .placeholder = "Name", .max_length = 40,
+                                               .layout = xix::layout::area_of(tree, "name") });
+// update:
+check(model.name.handle_event(event));
+if (model.name.submitted()) { /* use model.name.text() */ }
+return { .model = std::move(model), .text_input = model_wants_text_input };
+```
+
+Clicking inside focuses the field and places the caret at the nearest character
+boundary; clicking outside removes focus. While focused, `text_input_t` events
+insert text at the caret (control characters are dropped and `max_length`, in
+code points, truncates the input), Left/Right move by code point, Home/End jump
+to the ends, and Backspace/Delete remove one code point. Enter sets
+`submitted()` (not on key repeats). Character keys are consumed because they
+also produce text; Escape, Tab and non-character keys pass through. `changed()`
+and `submitted()` are set by the `handle_event` call that caused them and cleared
+by the next call. The text scrolls horizontally to keep the caret visible, the
+caret blinks every `blink_interval` seconds of `tick_t` time (0 disables
+blinking), and a placeholder is shown while the text is empty. `set_text()`
+replaces the text without reporting `changed()` and rejects invalid UTF-8 or
+text over `max_length`. SDL only delivers `text_input_t` while text input is
+enabled: return `wants_text_input()` (true while focused) through
+`transition_t::text_input`, ideally only when it changes.
+
+### List box
+
+`xix::list_box_t` is a single-choice list of strings built on a one-column
+`table_t` without a header, with the same mouse, wheel, scrollbar and keyboard
+handling. `selected()` and `selected_item()` return the selection,
+`set_selected()` changes it, `selection_changed()` reports a change made by the
+last `handle_event` call, and `chosen()` returns the item confirmed by Enter or
+a double click during that call. `set_items()` replaces the items and clears the
+selection. Like the table, it requires bounds wider than its scrollbar even when
+a `layout` is set.
+
+### Modal window
+
+`xix::modal_t` is a generic modal frame: a titled panel of `extent` size,
+centred in the window (and shrunk to fit), drawn over a dimming overlay. The
+application owns and routes the content widgets. `handle_event` returns `true`
+for input events (keys, pointer, text and touch) while the modal is open, which
+means widgets behind it must not receive them; resizes, ticks and focus changes
+always pass through. The modal does not close itself: call `open()` and
+`close()`, for example from its buttons.
+
+```cpp
+auto blocked = model.dialog.handle_event(event);
+if (model.dialog.is_open() || std::holds_alternative<xix::window_resized_t>(event))
+{
+    // route to the dialog's widgets, e.g. its OK and Cancel buttons
+}
+if (blocked && !*blocked)
+{
+    // route to the widgets behind the dialog
+}
+```
+
+`content_bounds()` is the area below the title bar, inside the padding.
+`content_layout(tree, id)` returns a widget layout that resolves a layout tree
+inside that area, so content widgets follow the window like other widgets.
+Draw the modal's `view(font)` after the widgets behind it and before its
+content. `examples/widgets.cpp` combines a list box, text fields, buttons and a
+rename dialog.
 
 ### Two-phase assets
 
@@ -312,7 +393,9 @@ anti-aliasing and alpha blending. The factory captures the string and font by
 value; the same method is available on `drawing_context_t` for custom operations.
 Empty text is a no-op; invalid locations and moved-from font handles return
 errors. Loading and rendering errors propagate through `run()` unchanged.
-`font.measure(text)` returns the rendered size of a line as `extent_t<float>`
+`xix::font_t::create(font_source, point_size)` creates a font without a window
+or renderer, e.g. in `main` before `run()`, for widgets that measure text while
+handling events. `font.measure(text)` returns the rendered size of a line as `extent_t<float>`
 (the font height for empty text), e.g. for centring labels.
 Font handles retain their source bytes and stream, so destroying the source
 object does not invalidate a materialized font. Font handles keep SDL_ttf

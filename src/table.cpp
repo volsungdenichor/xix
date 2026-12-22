@@ -35,7 +35,7 @@ auto valid_bounds(rectangle_t<float> bounds, const table_style_t& style) -> bool
 
 auto valid_style(const table_style_t& style) -> bool
 {
-    return finite(style.header_height) && style.header_height > 0 && finite(style.row_height) && style.row_height > 0
+    return finite(style.header_height) && style.header_height >= 0 && finite(style.row_height) && style.row_height > 0
            && finite(style.padding) && style.padding >= 0 && finite(style.scrollbar_width) && style.scrollbar_width > 0
            && finite(style.wheel_rows) && style.wheel_rows > 0;
 }
@@ -116,6 +116,20 @@ auto table_t::scrollbar_thumb() const -> rectangle_t<float>
     return { { bounds.location.x + bounds.extent.width - style.scrollbar_width,
                bounds.location.y + style.header_height + offset },
              { style.scrollbar_width, thumb_height } };
+}
+
+auto table_t::set_selected_row(std::optional<std::size_t> row) -> result_t<>
+{
+    if (row && *row >= rows_.size())
+    {
+        return error(error_t{ "select table row", "Row index is out of range" });
+    }
+    selected_ = row;
+    if (row)
+    {
+        scroll_into_view(static_cast<std::size_t>(std::find(order_.begin(), order_.end(), *row) - order_.begin()));
+    }
+    return {};
 }
 
 void table_t::set_focused(bool focused)

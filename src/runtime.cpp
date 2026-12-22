@@ -542,6 +542,13 @@ auto runtime_t::create_texture(const image_source_t& source) -> result_t<texture
 
 auto runtime_t::create_font(const font_source_t& source, float point_size) -> result_t<font_t>
 {
+    return font_t::create(source, point_size);
+}
+
+}  // namespace detail
+
+auto font_t::create(const font_source_t& source, float point_size) -> result_t<font_t>
+{
     if (!source.impl_)
     {
         return error(error_t{ "create font", "Font source is empty" });
@@ -568,6 +575,9 @@ auto runtime_t::create_font(const font_source_t& source, float point_size) -> re
     }
     return font_t{ std::move(state) };
 }
+
+namespace detail
+{
 
 auto runtime_t::create(const window_options_t& options) -> result_t<runtime_t>
 {
