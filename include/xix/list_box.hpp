@@ -12,18 +12,12 @@
 namespace xix
 {
 
-struct list_box_style_t
+// The table metrics without a header. The look comes from a table_skin_t, e.g. default_table_skin(font, theme).
+struct list_box_metrics_t
 {
     float row_height{ 24 };
-    float padding{ 4 };
     float scrollbar_width{ 12 };
     float wheel_rows{ 3 };
-    color_t background{ 30, 30, 30 };
-    color_t selected_background{ 50, 90, 150 };
-    color_t text{ 255, 255, 255 };
-    color_t scrollbar_track{ 50, 50, 50 };
-    color_t scrollbar_thumb{ 150, 150, 150 };
-    color_t focus_outline{ 90, 150, 230 };
 };
 
 struct list_box_options_t
@@ -31,7 +25,7 @@ struct list_box_options_t
     rectangle_t<float> bounds;
     std::vector<std::string> items;
     std::optional<std::size_t> selected;
-    list_box_style_t style;
+    list_box_metrics_t metrics;
     widget_layout_t layout;
 };
 
@@ -46,6 +40,8 @@ public:
     auto set_items(std::vector<std::string> items) -> result_t<>;
     auto handle_event(const event_t& event) -> result_t<bool>;
     auto view(const font_t& font) const -> scene_t { return table_.view(font); }
+    // The list is a headerless table, so the header parts of the skin are not drawn.
+    auto view(const table_skin_t& skin) const -> scene_t { return table_.view(skin); }
 
     auto items() const -> std::span<const std::string> { return items_; }
     auto selected() const -> std::optional<std::size_t> { return table_.selected_row(); }

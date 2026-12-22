@@ -6,6 +6,7 @@
 #include <xix/layout.hpp>
 #include <xix/list_box.hpp>
 #include <xix/modal.hpp>
+#include <xix/paint.hpp>
 #include <xix/polygon.hpp>
 #include <xix/program.hpp>
 #include <xix/sprite_animation.hpp>

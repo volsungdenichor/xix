@@ -28,3 +28,7 @@ add_test(NAME xix.polygon COMMAND xix_polygon_tests)
 add_executable(xix_layout_tests layout_test.cpp)
 target_link_libraries(xix_layout_tests PRIVATE xix::xix)
 add_test(NAME xix.layout COMMAND xix_layout_tests)
+
+add_executable(xix_paint_tests paint_test.cpp)
+target_link_libraries(xix_paint_tests PRIVATE xix::xix)
+add_test(NAME xix.paint COMMAND xix_paint_tests)

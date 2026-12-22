@@ -6,6 +6,7 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cmath>
@@ -332,6 +333,34 @@ auto drawing_context_t::draw_text_clipped(
     const font_t& font, const std::string& text, point_t<float> location, color_t color, rectangle_t<float> clip)
     -> result_t<>
 {
+    return with_clip(clip, "draw text clipped", [&] { return draw_text(font, text, location, color); });
+}
+
+auto drawing_context_t::draw_clipped(const rectangle_t<float>& clip, const scene_t& scene) -> result_t<>
+{
+    if (std::any_of(scene.begin(), scene.end(), [](const auto& operation) { return !operation; }))
+    {
+        return error(error_t{ "draw clipped", "Empty drawing operation" });
+    }
+    return with_clip(
+        clip,
+        "draw clipped",
+        [&]() -> result_t<>
+        {
+            for (const auto& operation : scene)
+            {
+                if (auto result = operation(*this); !result)
+                {
+                    return result;
+                }
+            }
+            return {};
+        });
+}
+
+auto drawing_context_t::with_clip(rectangle_t<float> clip, const char* operation, const std::function<result_t<>()>& draw)
+    -> result_t<>
+{
     // SDL clips to whole pixels; cover every pixel the float rectangle touches.
     const double left = std::floor(static_cast<double>(clip.location.x));
     const double top = std::floor(static_cast<double>(clip.location.y));
@@ -342,9 +371,10 @@ auto drawing_context_t::draw_text_clipped(
     if (!(clip.extent.width >= 0) || !(clip.extent.height >= 0) || !representable(left) || !representable(top)
         || !representable(right) || !representable(bottom) || !representable(right - left) || !representable(bottom - top))
     {
-        return error(error_t{ "draw text clipped", "Clip rectangle must have nonnegative, representable bounds" });
+        return error(error_t{ operation, "Clip rectangle must have nonnegative, representable bounds" });
     }
 
+    // Nested clips intersect with the active one, which is restored afterwards.
     const bool had_clip = SDL_RenderClipEnabled(impl_->renderer);
     SDL_Rect previous{};
     if (had_clip && !SDL_GetRenderClipRect(impl_->renderer, &previous))
@@ -381,7 +411,7 @@ auto drawing_context_t::draw_text_clipped(
             }
         }
     } guard{ impl_->renderer, previous, had_clip };
-    auto result = draw_text(font, text, location, color);
+    auto result = draw();
     const bool restored = SDL_SetRenderClipRect(impl_->renderer, had_clip ? &previous : nullptr);
     guard.active = false;
     if (!restored)

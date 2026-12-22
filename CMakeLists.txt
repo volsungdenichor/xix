@@ -40,7 +40,7 @@ else()
 endif()
 
 add_library(xix src/runtime.cpp src/polygon.cpp src/table.cpp src/layout.cpp src/button.cpp
-                src/text_field.cpp src/modal.cpp src/list_box.cpp)
+                src/text_field.cpp src/modal.cpp src/list_box.cpp src/paint.cpp)
 add_library(xix::xix ALIAS xix)
 target_compile_features(xix PUBLIC cxx_std_23)
 set_target_properties(xix PROPERTIES CXX_EXTENSIONS OFF)

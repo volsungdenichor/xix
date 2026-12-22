@@ -724,6 +724,87 @@ void test_texture_loading()
             if (texture)
             {
                 retained_texture.emplace(*texture);
+                auto button = xix::button_t::create({ .bounds = { { 30, 0 }, { 10, 10 } } });
+                if (button)
+                {
+                    button->set_focused(true);
+                    const xix::button_skin_t skin = [](const xix::widget_state_t& state, const std::string&)
+                    { return xix::paint::solid(state.focused ? xix::color_t{ 0, 255, 0 } : xix::color_t{ 255, 0, 0 }); };
+                    auto frame = xix::paint::layers({ xix::paint::solid({ 0, 0, 255 }),
+                                                      xix::paint::inset(4, xix::paint::image(*texture, xix::fit_t::contain)),
+                                                      xix::paint::outline({ 255, 255, 255 }, 2) })({ { 0, 0 }, { 20, 20 } });
+                    frame.insert(frame.begin(), xix::clear({}));
+                    auto button_scene = button->view(skin);
+                    frame.insert(frame.end(), button_scene.begin(), button_scene.end());
+                    auto table = xix::table_t::create(
+                        { .bounds = { { 50, 20 }, { 40, 30 } },
+                          .columns = { { "A", 100 } },
+                          .metrics = { .header_height = 10, .row_height = 8, .scrollbar_width = 4 } },
+                        std::vector<xix::table_row_t>(5, xix::table_row_t{ "x" }));
+                    check(table && table->set_selected_row(4).has_value() && table->scroll_offset() == 20,
+                          "skinned table scrolls so its top row is cut by the header");
+                    if (table)
+                    {
+                        const auto solid = [](xix::color_t color)
+                        { return [color](const auto&) { return xix::paint::solid(color); }; };
+                        const xix::table_skin_t table_skin{
+                            .background = solid({ 0, 0, 128 }),
+                            .header = solid({ 255, 255, 255 }),
+                            .row = [](const xix::table_row_state_t& row)
+                            {
+                                return xix::paint::solid(row.selected              ? xix::color_t{ 0, 255, 0 }
+                                                         : row.display_row % 2 == 0 ? xix::color_t{ 255, 0, 0 }
+                                                                                    : xix::color_t{ 0, 0, 255 });
+                            },
+                            .scrollbar_track = solid({ 100, 100, 100 }),
+                            .scrollbar_thumb = solid({ 255, 255, 0 }),
+                        };
+                        auto table_scene = table->view(table_skin);
+                        frame.insert(frame.end(), table_scene.begin(), table_scene.end());
+                    }
+                    frame.push_back(xix::draw_clipped(
+                        { { 100, 0 }, { 10, 10 } },
+                        { xix::draw_clipped({ { 0, 0 }, { 105, 5 } },
+                                            { xix::fill_rectangle({ { 0, 0 }, { 200, 200 } }, { 255, 0, 255 }) }) }));
+                    bool inspected = false;
+                    frame.push_back([&](xix::drawing_context_t&) -> xix::result_t<>
+                    {
+                        int count{};
+                        auto windows = SDL_GetWindows(&count);
+                        auto renderer = windows && count == 1 ? SDL_GetRenderer(windows[0]) : nullptr;
+                        SDL_free(windows);
+                        std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+                            renderer ? SDL_RenderReadPixels(renderer, nullptr) : nullptr, SDL_DestroySurface
+                        };
+                        if (!pixels)
+                        {
+                            return xix::error({ "inspect paints", SDL_GetError() });
+                        }
+                        const auto is = [&](int x, int y, xix::color_t color)
+                        {
+                            const auto pixel = read_pixel(pixels.get(), { x, y });
+                            return pixel && compare(*pixel, color);
+                        };
+                        check(is(5, 8, { 0, 255, 0 }) && is(14, 8, { 255, 0, 0 }) && is(8, 5, { 0, 0, 255 }),
+                              "contained image is letterboxed inside the inset over the background layer");
+                        check(is(1, 10, { 255, 255, 255 }) && is(2, 10, { 0, 0, 255 }), "outline width is respected");
+                        check(is(35, 5, { 0, 255, 0 }), "custom button skins are styled from the widget state");
+                        check(is(60, 27, { 255, 255, 255 }) && is(60, 32, { 255, 0, 0 }),
+                              "partially scrolled rows are clipped to the table body");
+                        check(is(60, 38, { 0, 0, 255 }) && is(60, 46, { 0, 255, 0 }),
+                              "table row paints are chosen from the row state");
+                        check(is(88, 32, { 100, 100, 100 }) && is(88, 45, { 255, 255, 0 }),
+                              "scrollbar parts are painted after the body clip is restored");
+                        check(is(102, 2, { 255, 0, 255 }) && !is(102, 7, { 255, 0, 255 }) && !is(107, 2, { 255, 0, 255 })
+                                  && !is(98, 2, { 255, 0, 255 }),
+                              "nested clips intersect");
+                        inspected = true;
+                        return {};
+                    });
+                    check(backend->render(frame).has_value() && inspected, "composed paints render");
+                    const auto empty_skin = backend->render(button->view(xix::button_skin_t{}));
+                    check(!empty_skin && empty_skin.error().operation == "draw button", "empty button skins are reported");
+                }
             }
             auto moved_source = std::move(*source);
             const auto empty = loader.create_texture(*source);
@@ -776,7 +857,7 @@ void test_table_logic()
 {
     xix::table_options_t options{ .bounds = { { 4, 4 }, { 100, 80 } },
                                   .columns = { { "Name", 45 }, { "Value", 45 } },
-                                  .style = { .header_height = 20, .row_height = 20, .scrollbar_width = 10 } };
+                                  .metrics = { .header_height = 20, .row_height = 20, .scrollbar_width = 10 } };
     auto table = xix::table_t::create(
         options, { { "z", "0" }, { "b", "1" }, { "a", "2" }, { "c", "3" }, { "e", "4" }, { "d", "5" } });
     check(table.has_value(), "table is created without a renderer");
@@ -883,7 +964,7 @@ void test_table_logic()
               "empty tables do not consume navigation keys");
     }
     check(!xix::table_t::create(options, { { "missing cell" } }), "row lengths must match the column count");
-    options.style.row_height = 0;
+    options.metrics.row_height = 0;
     check(!xix::table_t::create(options, {}), "invalid table geometry is rejected");
 }
 
@@ -893,8 +974,6 @@ void test_button_logic()
     using xix::pointer_button_changed_t;
     namespace keys = xix::keycodes;
     check(!xix::button_t::create({ .bounds = { { 0, 0 }, { -1, 10 } } }), "negative button extent is rejected");
-    check(!xix::button_t::create({ .bounds = { { 0, 0 }, { 10, 10 } }, .style = { .padding = -1 } }),
-          "negative button padding is rejected");
     auto button = xix::button_t::create({ .bounds = { { 10, 10 }, { 40, 20 } }, .label = "OK" });
     check(button.has_value(), "button is created without a renderer");
     if (!button)
@@ -956,7 +1035,7 @@ void test_list_box_and_modal()
         !xix::list_box_t::create({ .bounds = { { 0, 0 }, { 100, 60 } }, .items = { "a" }, .selected = 1 }),
         "list box rejects an out-of-range initial selection");
     auto list = xix::list_box_t::create(
-        { .bounds = { { 0, 0 }, { 100, 60 } }, .items = { "red", "green", "blue", "cyan" }, .style = { .row_height = 20 } });
+        { .bounds = { { 0, 0 }, { 100, 60 } }, .items = { "red", "green", "blue", "cyan" }, .metrics = { .row_height = 20 } });
     check(list.has_value(), "list box is created without a renderer");
     if (list)
     {
@@ -1155,19 +1234,19 @@ void test_fonts()
 
         xix::table_options_t table_options{ .bounds = { { 0, 0 }, { 80, 50 } },
                                             .columns = { { "", 35 }, { "", 33 } },
-                                            .style = { .header_height = 16,
-                                                       .row_height = 14,
-                                                       .padding = 0,
-                                                       .scrollbar_width = 12,
-                                                       .wheel_rows = 0.5F,
-                                                       .background = { 10, 20, 30 },
-                                                       .header_background = { 40, 50, 60 } } };
+                                            .metrics = { .header_height = 16,
+                                                         .row_height = 14,
+                                                         .scrollbar_width = 12,
+                                                         .wheel_rows = 0.5F } };
+        const xix::table_theme_t table_theme{ .padding = 0,
+                                              .background = { 10, 20, 30 },
+                                              .header_background = { 40, 50, 60 } };
         auto table = xix::table_t::create(table_options, { { "WWWWWWWW", "" }, { "", "" }, { "", "" }, { "", "" } });
         check(table.has_value(), "rendering table is created");
         if (table)
         {
             std::ignore = table->handle_event(xix::pointer_scrolled_t{ { 0, -1 }, { 5, 20 } });
-            auto frame = table->view(*retained_font);
+            auto frame = table->view(xix::default_table_skin(*retained_font, table_theme));
             frame.insert(frame.begin(), xix::clear({ 80, 0, 80 }));
             frame.push_back(xix::draw_point({ 90, 40 }, { 255, 0, 0 }));
             bool inspected_table = false;
@@ -1230,15 +1309,14 @@ void test_fonts()
         check(measured && measured->width > 0 && measured->height > 0 && empty_measure
                   && empty_measure->width == 0 && empty_measure->height == measured->height,
               "font measures text extents");
-        auto button = xix::button_t::create({ .bounds = { { 0, 0 }, { 60, 30 } },
-                                              .label = "WW",
-                                              .style = { .background = { 10, 20, 30 },
-                                                         .text = { 255, 255, 255 },
-                                                         .focus_outline = { 0, 255, 0 } } });
+        auto button = xix::button_t::create({ .bounds = { { 0, 0 }, { 60, 30 } }, .label = "WW" });
+        const xix::button_theme_t button_theme{ .background = { 10, 20, 30 },
+                                                .text = { 255, 255, 255 },
+                                                .focus_outline = { 0, 255, 0 } };
         if (button)
         {
             button->set_focused(true);
-            auto frame = button->view(*retained_font);
+            auto frame = button->view(xix::default_button_skin(*retained_font, button_theme));
             bool inspected_button = false;
             frame.push_back([&](xix::drawing_context_t&) -> xix::result_t<>
             {

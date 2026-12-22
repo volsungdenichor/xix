@@ -55,7 +55,8 @@ again after each resize, so layouts can derive from it.
 Screen coordinates are `float` everywhere: drawing, pointer input, window and
 safe-area extents, layout areas, table geometry and text clip rectangles. Only
 `window_options_t::extent` is `int`, because windows are created in whole
-pixels. `draw_text_clipped` expands its clip rectangle outward to whole pixels.
+pixels. `draw_text_clipped` and `draw_clipped` expand their clip rectangle
+outward to whole pixels.
 SDL may also synthesize mouse events from touch.
 
 The runtime stops frames when backgrounded and resets the tick clock on
@@ -115,6 +116,11 @@ scene.push_back(xix::fill_polygon(*shape, { 255, 100, 100 }));
 Both `fill_polygon(*shape, color)` and `context.fill_polygon(*shape, color)`
 render the existing triangles without retriangulating. Do not call `vertices()`
 or `indices()` on a moved-from model; rendering one returns an error.
+
+`draw_clipped(clip, scene)` draws a nested scene with drawing limited to
+`clip`. Nested clips intersect with the enclosing one, which is restored
+afterwards. A negative or unrepresentable clip, or an empty operation in the
+scene, returns an error.
 
 The factories capture their arguments by value. Custom operations can compose
 the context's drawing methods without
@@ -190,13 +196,14 @@ string ordering. `selected_row()` reports an index in the original row vector,
 not the sorted display order. `set_rows()` replaces the data, resets selection
 and scrolling, and reapplies the current sort. `set_bounds()` supports
 resizing and clamps the scroll position. Both methods return errors for invalid
-input without changing the table. `table_style_t` configures row and header
-height, padding, scrollbar width, wheel speed and colors. Content wider than
+input without changing the table. `table_options_t::metrics`
+(`table_metrics_t`) sets the header and row height, scrollbar width and wheel
+speed; the look comes from a skin (see below). Content wider than
 the table is clipped; horizontal scrolling, editing and touch are not included.
 
 Clicking inside the table gives it keyboard focus and clicking outside removes
 it; `focused()` and `set_focused()` let the application manage focus too. A
-focused table draws an outline in `table_style_t::focus_outline` and handles
+focused table draws a focus outline (with the default skin) and handles
 key presses (including repeats): Up/Down move the selection by one row,
 PageUp/PageDown by the number of fully visible rows, and Home/End to the first or
 last row, scrolling the selection into view. With no selection, any of these
@@ -231,6 +238,45 @@ forwarded from `handle_event`. `xix::layout::area_of(tree, "table")` builds a
 layout from a named area of a layout tree; `examples/table.cpp` uses one to
 place a title, the table and a status line.
 
+Like the button, the table's look is a skin: `view(skin)` takes a
+`table_skin_t` with one state-to-paint function per part, similar to CSS rules
+for the parts of a widget. Each paint fills its part's box, and an empty
+function draws nothing.
+
+| Part | State | Box |
+| --- | --- | --- |
+| `background` | `widget_state_t` | table bounds, drawn first |
+| `header` | `widget_state_t` | header strip, excluding the scrollbar |
+| `header_cell` | `table_header_cell_t`: column, title, `sort_order_t` | header cell |
+| `row` | `table_row_state_t`: display and source row, selected, table focused | full row, below its cells |
+| `cell` | `table_cell_t`: row state, column, text | cell |
+| `scrollbar_track`, `scrollbar_thumb` | `widget_state_t` | scrollbar parts |
+| `overlay` | `widget_state_t` | table bounds, drawn last |
+
+For the table, `widget_state_t::pressed` means the scrollbar thumb is being
+dragged; hovering is not tracked. Rows keep their full height and are clipped
+to the area below the header, so partially scrolled rows stay in place. The
+table does not scroll horizontally, so a column's box ends at the scrollbar.
+The header parts are skipped when `header_height` is zero.
+
+`view(font)` uses `default_table_skin(font)`. `default_table_skin(font, theme)`
+takes a `table_theme_t` with the text padding and colours; the table itself
+never reads it. To change only some parts, start from the
+default skin and replace them, the way a CSS rule overrides another:
+
+```cpp
+auto skin = xix::default_table_skin(font, {});
+skin.row = [](const xix::table_row_state_t& row)
+{
+    using namespace xix::paint;
+    return row.selected ? solid({ 50, 90, 150 }) : row.display_row % 2 ? solid({ 255, 255, 255, 10 }) : nothing();
+};
+```
+
+The geometry (`header_height`, `row_height`, `scrollbar_width`) lives in
+`table_metrics_t`, because hit testing and scrolling use it as well as drawing,
+so a skin cannot change it.
+
 ### Button
 
 `xix::button_t` is a renderer-free push button following the same pattern as
@@ -252,17 +298,63 @@ Space arms it and clicks on release, Enter and keypad Enter click on press; key
 repeats are consumed but never click. Losing window focus or calling
 `set_focused(false)` cancels a pending press. `clicked()` is set by the
 `handle_event` call that clicked and cleared by the next call. `focused()`,
-`hovered()` and `pressed()` expose the visual state, and `button_style_t`
-configures padding and the normal, hovered, pressed, text and focus-outline
-colors. The label is centred and clipped to the padded bounds. Bounds and
-padding must be finite and nonnegative. As with the table, `layout` is applied
+`hovered()` and `pressed()` expose the visual state. Bounds must be finite and
+nonnegative. As with the table, `layout` is applied
 on `window_resized_t` without consuming the event. `examples/table.cpp` uses a
 button to clear the opened item.
+
+The look is a skin: `view(skin)` takes a `button_skin_t`, a function from the
+button's `widget_state_t` (`hovered`, `pressed`, `focused`, like the CSS
+pseudo-classes) and label to a paint that fills the button (see Paints).
+`view(font)` uses `default_button_skin(font)`, which centres the label in the
+padded bounds and clips it there. `default_button_skin(font, theme)` takes a
+`button_theme_t` with the padding and the normal, hovered, pressed, text and
+focus-outline colours; the button itself never reads it. Unlike the table, the
+button has no metrics: its size comes only from its bounds. Skins can hold textures, so build them where the assets are,
+e.g. in `load_assets`, and pass them to `view`:
+
+```cpp
+const xix::button_skin_t skin = [=](const xix::widget_state_t& state, const std::string& label)
+{
+    using namespace xix::paint;
+    return layers({ image(state.pressed ? pressed_texture : texture, xix::fit_t::stretch),
+                    inset(8, text(font, label, { 255, 255, 255 })),
+                    state.focused ? outline({ 90, 150, 230 }, 2) : nothing() });
+};
+```
 
 When several widgets share the screen, pass every event to all of them rather
 than stopping at the first one that consumes it: a click inside one widget must
 also reach the others so they lose focus. Focus is exclusive and widgets do not
 overlap, so only one of them reacts.
+
+### Paints
+
+`xix::paint_t` (`<xix/paint.hpp>`) is anything that can fill a box:
+`std::function<scene_t(rectangle_t<float>)>`. Like a CSS `<image>`, it has no
+position of its own, so widgets and layouts can draw it into any box without
+knowing whether it is a colour, an image or something custom. Write your own
+paint as a lambda returning drawing operations for the box.
+
+| Paint | Effect |
+| --- | --- |
+| `paint::nothing()` | draws nothing |
+| `paint::solid(color)` | fills the box |
+| `paint::outline(color, width = 1)` | border inside the box |
+| `paint::text(font, text, color, align_x, align_y)` | one line aligned in the box (centred by default) and clipped to it; overflowing text keeps its start visible |
+| `paint::image(texture, fit)`, `paint::image(texture, source, fit)` | a texture, or a region of it, placed with `fit_t::stretch`, `contain`, `cover` or `none` (CSS `object-fit`) |
+| `paint::layers({ ... })` | draws paints in order, later ones on top; empty paints are skipped |
+| `paint::inset(insets, paint)`, `paint::inset(all, paint)` | draws a paint into the box shrunk by `insets_t` (padding) |
+
+`xix::fit_image(source, box, fit)` is the pure geometry behind `image`,
+returning the source and destination rectangles, or `std::nullopt` when
+nothing is visible.
+
+The `xix_paints` example shows button skins built from paints (including a
+custom striped paint), a table with a skin that overrides parts of the default
+one, and the four fit modes:
+`xix_paints /path/to/font.ttf [/path/to/image.png]`. The image is optional;
+without it, the fit-mode boxes only say "no image given".
 
 ### Text field
 
@@ -307,7 +399,10 @@ handling. `selected()` and `selected_item()` return the selection,
 last `handle_event` call, and `chosen()` returns the item confirmed by Enter or
 a double click during that call. `set_items()` replaces the items and clears the
 selection. Like the table, it requires bounds wider than its scrollbar even when
-a `layout` is set.
+a `layout` is set. `list_box_metrics_t` sets the row height, scrollbar width
+and wheel speed. `view(font)` uses the default table skin; `view(skin)` takes a
+`table_skin_t`, e.g. `default_table_skin(font, theme)`, whose header parts are
+not drawn.
 
 ### Modal window
 

@@ -6,6 +6,14 @@
 namespace xix
 {
 
+// Interaction state a skin can style, like the CSS :hover, :active and :focus pseudo-classes.
+struct widget_state_t
+{
+    bool hovered{};
+    bool pressed{};
+    bool focused{};
+};
+
 // Maps the window extent reported by window_resized_t to widget bounds.
 using widget_layout_t = std::function<result_t<rectangle_t<float>>(extent_t<float> window)>;
 

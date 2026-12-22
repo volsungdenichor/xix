@@ -27,9 +27,9 @@ button_t::button_t(button_options_t options) : options_(std::move(options)) { }
 
 auto button_t::create(button_options_t options) -> result_t<button_t>
 {
-    if (!valid_bounds(options.bounds) || !std::isfinite(options.style.padding) || options.style.padding < 0)
+    if (!valid_bounds(options.bounds))
     {
-        return error(error_t{ "create button", "Bounds must be finite and nonnegative and padding nonnegative" });
+        return error(error_t{ "create button", "Bounds must be finite and nonnegative" });
     }
     return button_t{ std::move(options) };
 }
@@ -152,35 +152,32 @@ auto button_t::handle_event(const event_t& event) -> result_t<bool>
     return false;
 }
 
+auto default_button_skin(font_t font, button_theme_t theme) -> button_skin_t
+{
+    return [font = std::move(font), theme](const widget_state_t& state, const std::string& label) -> paint_t
+    {
+        const auto background = state.pressed   ? theme.pressed_background
+                                : state.hovered ? theme.hovered_background
+                                                : theme.background;
+        return paint::layers({ paint::solid(background),
+                               paint::inset(theme.padding, paint::text(font, label, theme.text)),
+                               state.focused ? paint::outline(theme.focus_outline) : paint::nothing() });
+    };
+}
+
 auto button_t::view(const font_t& font) const -> scene_t
 {
-    const auto& bounds = options_.bounds;
-    const auto& style = options_.style;
-    const auto background = pressed() ? style.pressed_background : hovered_ ? style.hovered_background : style.background;
-    scene_t scene{ fill_rectangle(bounds, background) };
-    if (!options_.label.empty())
+    return view(default_button_skin(font));
+}
+
+auto button_t::view(const button_skin_t& skin) const -> scene_t
+{
+    if (!skin)
     {
-        scene.push_back(
-            [font, label = options_.label, clip = layout::inset(bounds, style.padding), color = style.text](
-                drawing_context_t& context) -> result_t<>
-            {
-                auto size = font.measure(label);
-                if (!size)
-                {
-                    return forward_error(std::move(size));
-                }
-                // Centre the label, but keep its start visible when it is wider than the button.
-                const point_t<float> location{ std::max(
-                                                   clip.location.x, clip.location.x + (clip.extent.width - size->width) / 2),
-                                               clip.location.y + (clip.extent.height - size->height) / 2 };
-                return context.draw_text_clipped(font, label, location, color, clip);
-            });
+        return { [](drawing_context_t&) -> result_t<> { return error(error_t{ "draw button", "Button skin is empty" }); } };
     }
-    if (focused_)
-    {
-        scene.push_back(outline_rectangle(bounds, style.focus_outline));
-    }
-    return scene;
+    const auto paint = skin(state(), options_.label);
+    return paint ? paint(options_.bounds) : scene_t{};
 }
 
 }  // namespace xix

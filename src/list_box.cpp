@@ -26,22 +26,14 @@ list_box_t::list_box_t(table_t table, std::vector<std::string> items)
 
 auto list_box_t::create(list_box_options_t options) -> result_t<list_box_t>
 {
-    const auto& style = options.style;
     // The table clips cells to its content area, so an unbounded column always spans the full width.
     auto table = table_t::create(
         { .bounds = options.bounds,
           .columns = { { "", std::numeric_limits<float>::max() } },
-          .style = { .header_height = 0,
-                     .row_height = style.row_height,
-                     .padding = style.padding,
-                     .scrollbar_width = style.scrollbar_width,
-                     .wheel_rows = style.wheel_rows,
-                     .background = style.background,
-                     .selected_background = style.selected_background,
-                     .text = style.text,
-                     .scrollbar_track = style.scrollbar_track,
-                     .scrollbar_thumb = style.scrollbar_thumb,
-                     .focus_outline = style.focus_outline },
+          .metrics = { .header_height = 0,
+                       .row_height = options.metrics.row_height,
+                       .scrollbar_width = options.metrics.scrollbar_width,
+                       .wheel_rows = options.metrics.wheel_rows },
           .layout = std::move(options.layout) },
         to_rows(options.items));
     if (!table)

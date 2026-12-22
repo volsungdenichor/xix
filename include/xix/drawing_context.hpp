@@ -3,6 +3,7 @@
 #include <xix/assets.hpp>
 #include <xix/polygon.hpp>
 #include <xix/types.hpp>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -32,6 +33,8 @@ public:
     auto draw_text_clipped(
         const font_t& font, const std::string& text, point_t<float> location, color_t color, rectangle_t<float> clip)
         -> result_t<>;
+    // Draws the scene with drawing limited to clip, intersected with any enclosing clip.
+    auto draw_clipped(const rectangle_t<float>& clip, const scene_t& scene) -> result_t<>;
     auto draw_texture(const texture_t& texture, const rectangle_t<float>& destination) -> result_t<>;
     auto draw_texture(const texture_t& texture, const rectangle_t<float>& source, const rectangle_t<float>& destination)
         -> result_t<>;
@@ -40,6 +43,7 @@ private:
     friend class detail::runtime_t;
     struct implementation_t;
     explicit drawing_context_t(implementation_t& impl) : impl_(&impl) { }
+    auto with_clip(rectangle_t<float> clip, const char* operation, const std::function<result_t<>()>& draw) -> result_t<>;
     implementation_t* impl_;
 };
 
@@ -90,6 +94,11 @@ inline auto draw_text_clipped(font_t font, std::string text, point_t<float> loca
 {
     return [font = std::move(font), text = std::move(text), location, color, clip](drawing_context_t& context)
     { return context.draw_text_clipped(font, text, location, color, clip); };
+}
+
+inline auto draw_clipped(rectangle_t<float> clip, scene_t scene) -> drawing_operation_t
+{
+    return [clip, scene = std::move(scene)](drawing_context_t& context) { return context.draw_clipped(clip, scene); };
 }
 
 inline auto draw_texture(texture_t texture, rectangle_t<float> destination) -> drawing_operation_t

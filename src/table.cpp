@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numeric>
 #include <utility>
 #include <xix/table.hpp>
@@ -25,19 +26,19 @@ auto valid_rows(const std::vector<table_row_t>& rows, std::size_t columns) -> bo
     return std::all_of(rows.begin(), rows.end(), [columns](const auto& row) { return row.size() == columns; });
 }
 
-auto valid_bounds(rectangle_t<float> bounds, const table_style_t& style) -> bool
+auto valid_bounds(rectangle_t<float> bounds, const table_metrics_t& metrics) -> bool
 {
     return finite(bounds.location.x) && finite(bounds.location.y) && finite(bounds.extent.width)
            && finite(bounds.extent.height) && finite(bounds.location.x + bounds.extent.width)
-           && finite(bounds.location.y + bounds.extent.height) && bounds.extent.width > style.scrollbar_width
-           && bounds.extent.height > style.header_height;
+           && finite(bounds.location.y + bounds.extent.height) && bounds.extent.width > metrics.scrollbar_width
+           && bounds.extent.height > metrics.header_height;
 }
 
-auto valid_style(const table_style_t& style) -> bool
+auto valid_metrics(const table_metrics_t& metrics) -> bool
 {
-    return finite(style.header_height) && style.header_height >= 0 && finite(style.row_height) && style.row_height > 0
-           && finite(style.padding) && style.padding >= 0 && finite(style.scrollbar_width) && style.scrollbar_width > 0
-           && finite(style.wheel_rows) && style.wheel_rows > 0;
+    return finite(metrics.header_height) && metrics.header_height >= 0 && finite(metrics.row_height)
+           && metrics.row_height > 0 && finite(metrics.scrollbar_width) && metrics.scrollbar_width > 0
+           && finite(metrics.wheel_rows) && metrics.wheel_rows > 0;
 }
 
 }  // namespace
@@ -52,13 +53,13 @@ table_t::table_t(table_options_t options, std::vector<table_row_t> rows)
 
 auto table_t::create(table_options_t options, std::vector<table_row_t> rows) -> result_t<table_t>
 {
-    if (!valid_style(options.style) || !valid_bounds(options.bounds, options.style) || options.columns.empty()
+    if (!valid_metrics(options.metrics) || !valid_bounds(options.bounds, options.metrics) || options.columns.empty()
         || std::any_of(
             options.columns.begin(),
             options.columns.end(),
             [](const auto& column) { return !finite(column.width) || column.width <= 0; }))
     {
-        return error(error_t{ "create table", "Invalid table bounds, columns, or style" });
+        return error(error_t{ "create table", "Invalid table bounds, columns, or metrics" });
     }
     if (!valid_rows(rows, options.columns.size()))
     {
@@ -69,7 +70,7 @@ auto table_t::create(table_options_t options, std::vector<table_row_t> rows) -> 
 
 auto table_t::set_bounds(rectangle_t<float> bounds) -> result_t<>
 {
-    if (!valid_bounds(bounds, options_.style))
+    if (!valid_bounds(bounds, options_.metrics))
     {
         return error(error_t{ "set table bounds", "Invalid table bounds" });
     }
@@ -97,25 +98,25 @@ auto table_t::set_rows(std::vector<table_row_t> rows) -> result_t<>
 
 auto table_t::max_scroll() const -> float
 {
-    const double height = options_.bounds.extent.height - options_.style.header_height;
-    return static_cast<float>(std::max(0.0, static_cast<double>(rows_.size()) * options_.style.row_height - height));
+    const double height = options_.bounds.extent.height - options_.metrics.header_height;
+    return static_cast<float>(std::max(0.0, static_cast<double>(rows_.size()) * options_.metrics.row_height - height));
 }
 
 auto table_t::scrollbar_thumb() const -> rectangle_t<float>
 {
     const auto& bounds = options_.bounds;
-    const auto& style = options_.style;
-    const float height = bounds.extent.height - style.header_height;
-    const double content = static_cast<double>(rows_.size()) * style.row_height;
+    const auto& metrics = options_.metrics;
+    const float height = bounds.extent.height - metrics.header_height;
+    const double content = static_cast<double>(rows_.size()) * metrics.row_height;
     const float thumb_height
         = content <= height
               ? height
               : std::min(height, std::max(std::min(height, 12.F), static_cast<float>(height * (height / content))));
     const float travel = height - thumb_height;
     const float offset = max_scroll() == 0 ? 0 : scroll_ / max_scroll() * travel;
-    return { { bounds.location.x + bounds.extent.width - style.scrollbar_width,
-               bounds.location.y + style.header_height + offset },
-             { style.scrollbar_width, thumb_height } };
+    return { { bounds.location.x + bounds.extent.width - metrics.scrollbar_width,
+               bounds.location.y + metrics.header_height + offset },
+             { metrics.scrollbar_width, thumb_height } };
 }
 
 auto table_t::set_selected_row(std::optional<std::size_t> row) -> result_t<>
@@ -143,9 +144,9 @@ void table_t::set_focused(bool focused)
 
 void table_t::scroll_into_view(std::size_t display_row)
 {
-    const double body_height = options_.bounds.extent.height - options_.style.header_height;
-    const double top = static_cast<double>(display_row) * options_.style.row_height;
-    const double bottom = top + options_.style.row_height;
+    const double body_height = options_.bounds.extent.height - options_.metrics.header_height;
+    const double top = static_cast<double>(display_row) * options_.metrics.row_height;
+    const double bottom = top + options_.metrics.row_height;
     double scroll = scroll_;
     if (top < scroll)
     {
@@ -178,7 +179,7 @@ auto table_t::handle_key(const key_changed_t& key) -> bool
     }
     const auto last = order_.size() - 1;
     const auto rows_per_page
-        = std::floor((options_.bounds.extent.height - options_.style.header_height) / options_.style.row_height);
+        = std::floor((options_.bounds.extent.height - options_.metrics.header_height) / options_.metrics.row_height);
     const auto page = static_cast<std::size_t>(std::clamp(rows_per_page, 1.F, static_cast<float>(order_.size())));
     std::size_t target{};
     switch (key.keycode)
@@ -229,8 +230,8 @@ auto table_t::handle_event(const event_t& event) -> result_t<bool>
         }
         auto layout = *computed;
         // A window can become smaller than the table's fixed chrome; keep the smallest usable table instead of failing.
-        layout.extent.width = std::max(layout.extent.width, options_.style.scrollbar_width + 1);
-        layout.extent.height = std::max(layout.extent.height, options_.style.header_height + 1);
+        layout.extent.width = std::max(layout.extent.width, options_.metrics.scrollbar_width + 1);
+        layout.extent.height = std::max(layout.extent.height, options_.metrics.header_height + 1);
         if (auto result = set_bounds(layout); !result)
         {
             return forward_error(result);
@@ -238,11 +239,11 @@ auto table_t::handle_event(const event_t& event) -> result_t<bool>
         return false;
     }
     const auto& bounds = options_.bounds;
-    const auto& style = options_.style;
-    const float body_y = bounds.location.y + style.header_height;
-    const float body_height = bounds.extent.height - style.header_height;
-    const float content_right = bounds.location.x + bounds.extent.width - style.scrollbar_width;
-    const rectangle_t<float> track{ { content_right, body_y }, { style.scrollbar_width, body_height } };
+    const auto& metrics = options_.metrics;
+    const float body_y = bounds.location.y + metrics.header_height;
+    const float body_height = bounds.extent.height - metrics.header_height;
+    const float content_right = bounds.location.x + bounds.extent.width - metrics.scrollbar_width;
+    const rectangle_t<float> track{ { content_right, body_y }, { metrics.scrollbar_width, body_height } };
     const auto valid_point = [](point_t<float> point) { return finite(point.x) && finite(point.y); };
     const auto drag = [&](float y)
     {
@@ -269,7 +270,7 @@ auto table_t::handle_event(const event_t& event) -> result_t<bool>
         {
             return false;
         }
-        scroll_ = std::clamp(scroll_ - wheel->delta.y * style.row_height * style.wheel_rows, 0.F, max_scroll());
+        scroll_ = std::clamp(scroll_ - wheel->delta.y * metrics.row_height * metrics.wheel_rows, 0.F, max_scroll());
         return true;
     }
     if (const auto* motion = std::get_if<pointer_moved_t>(&event); motion && drag_offset_)
@@ -340,7 +341,7 @@ auto table_t::handle_event(const event_t& event) -> result_t<bool>
             return true;
         }
         const auto row
-            = static_cast<std::size_t>((static_cast<double>(button->location.y) - body_y + scroll_) / style.row_height);
+            = static_cast<std::size_t>((static_cast<double>(button->location.y) - body_y + scroll_) / metrics.row_height);
         if (row < order_.size())
         {
             selected_ = order_[row];
@@ -354,69 +355,130 @@ auto table_t::handle_event(const event_t& event) -> result_t<bool>
     return false;
 }
 
+auto default_table_skin(font_t font, table_theme_t theme) -> table_skin_t
+{
+    // Text starts after the padding and is clipped at the cell's right and bottom edges.
+    const auto cell_text = [font = std::move(font), theme](std::string text)
+    {
+        return paint::inset(
+            insets_t{ theme.padding, theme.padding, 0, 0 },
+            paint::text(font, std::move(text), theme.text, align_t::start, align_t::start));
+    };
+    const auto solid = [](color_t color) { return [color](const widget_state_t&) { return paint::solid(color); }; };
+    return {
+        .background = solid(theme.background),
+        .header = solid(theme.header_background),
+        .header_cell =
+            [cell_text](const table_header_cell_t& header)
+        {
+            const char* marker = header.sort == sort_order_t::ascending    ? " ^"
+                                 : header.sort == sort_order_t::descending ? " v"
+                                                                           : "";
+            return cell_text(header.title + marker);
+        },
+        .row = [color = theme.selected_background](const table_row_state_t& row)
+        { return row.selected ? paint::solid(color) : paint::nothing(); },
+        .cell = [cell_text](const table_cell_t& cell) { return cell_text(cell.text); },
+        .scrollbar_track = solid(theme.scrollbar_track),
+        .scrollbar_thumb = solid(theme.scrollbar_thumb),
+        .overlay = [color = theme.focus_outline](const widget_state_t& state)
+        { return state.focused ? paint::outline(color) : paint::nothing(); },
+    };
+}
+
 auto table_t::view(const font_t& font) const -> scene_t
 {
+    return view(default_table_skin(font));
+}
+
+auto table_t::view(const table_skin_t& skin) const -> scene_t
+{
     const auto& bounds = options_.bounds;
-    const auto& style = options_.style;
-    const float body_y = bounds.location.y + style.header_height;
-    const float body_height = bounds.extent.height - style.header_height;
-    const float content_width = bounds.extent.width - style.scrollbar_width;
+    const auto& metrics = options_.metrics;
+    const auto state = this->state();
+    const float body_y = bounds.location.y + metrics.header_height;
+    const float body_height = bounds.extent.height - metrics.header_height;
+    const float content_width = bounds.extent.width - metrics.scrollbar_width;
     const float content_right = bounds.location.x + content_width;
     const float bottom = bounds.location.y + bounds.extent.height;
-    scene_t scene{ fill_rectangle(bounds, style.background),
-                   fill_rectangle({ bounds.location, { content_width, style.header_height } }, style.header_background) };
 
-    const auto add_cells = [&](float top, float height, bool header, const auto& cell_text)
+    scene_t scene;
+    const auto draw = [](scene_t& target, const auto& part, const auto& part_state, rectangle_t<float> box)
     {
-        const float clip_top = std::max(top, header ? bounds.location.y : body_y);
-        const float clip_bottom = std::min(top + height, header ? body_y : bottom);
+        if (!part)
+        {
+            return;
+        }
+        if (const auto painted = part(part_state))
+        {
+            auto operations = painted(box);
+            target.insert(
+                target.end(), std::make_move_iterator(operations.begin()), std::make_move_iterator(operations.end()));
+        }
+    };
+    // The table does not scroll horizontally, so each column's box ends at the scrollbar.
+    const auto for_each_column = [&](const auto& callback)
+    {
         float left = bounds.location.x;
         for (std::size_t column = 0; column < options_.columns.size() && left < content_right; ++column)
         {
             const float right = std::min(left + options_.columns[column].width, content_right);
-            if (clip_bottom > clip_top && right > left)
+            if (right > left)
             {
-                scene.push_back(draw_text_clipped(
-                    font,
-                    cell_text(column),
-                    { left + style.padding, top + style.padding },
-                    style.text,
-                    { { left, clip_top }, { right - left, clip_bottom - clip_top } }));
+                callback(column, left, right - left);
             }
             left += options_.columns[column].width;
         }
     };
-    add_cells(
-        bounds.location.y,
-        style.header_height,
-        true,
-        [&](std::size_t column)
-        { return options_.columns[column].title + (sort_column_ == column ? (ascending_ ? " ^" : " v") : ""); });
-    const auto first = std::min(order_.size(), static_cast<std::size_t>(scroll_ / style.row_height));
+
+    draw(scene, skin.background, state, bounds);
+    if (metrics.header_height > 0)
+    {
+        draw(scene, skin.header, state, { bounds.location, { content_width, metrics.header_height } });
+        for_each_column(
+            [&](std::size_t column, float left, float width)
+            {
+                const auto sort = sort_column_ != column ? sort_order_t::none
+                                  : ascending_           ? sort_order_t::ascending
+                                                         : sort_order_t::descending;
+                draw(
+                    scene,
+                    skin.header_cell,
+                    table_header_cell_t{ column, options_.columns[column].title, sort },
+                    { { left, bounds.location.y }, { width, metrics.header_height } });
+            });
+    }
+
+    // Rows keep their full height so partially scrolled rows are drawn in place and clipped to the body.
+    scene_t body;
+    const auto first = std::min(order_.size(), static_cast<std::size_t>(scroll_ / metrics.row_height));
     for (std::size_t row = first; row < order_.size(); ++row)
     {
-        const auto top = static_cast<float>(body_y + (static_cast<double>(row) * style.row_height - scroll_));
+        const auto top = static_cast<float>(body_y + (static_cast<double>(row) * metrics.row_height - scroll_));
         if (top >= bottom)
         {
             break;
         }
-        const float visible_top = std::max(top, body_y);
-        const float visible_bottom = std::min(top + style.row_height, bottom);
-        if (selected_ == order_[row] && visible_bottom > visible_top)
-        {
-            scene.push_back(fill_rectangle(
-                { { bounds.location.x, visible_top }, { content_width, visible_bottom - visible_top } },
-                style.selected_background));
-        }
-        add_cells(top, style.row_height, false, [&](std::size_t column) { return rows_[order_[row]][column]; });
+        const table_row_state_t row_state{ row, order_[row], selected_ == order_[row], focused_ };
+        draw(body, skin.row, row_state, { { bounds.location.x, top }, { content_width, metrics.row_height } });
+        for_each_column(
+            [&](std::size_t column, float left, float width)
+            {
+                draw(
+                    body,
+                    skin.cell,
+                    table_cell_t{ row_state, column, rows_[order_[row]][column] },
+                    { { left, top }, { width, metrics.row_height } });
+            });
     }
-    scene.push_back(
-        fill_rectangle({ { content_right, body_y }, { style.scrollbar_width, body_height } }, style.scrollbar_track));
-    scene.push_back(fill_rectangle(scrollbar_thumb(), style.scrollbar_thumb));
-    if (focused_)
+    if (!body.empty())
     {
-        scene.push_back(outline_rectangle(bounds, style.focus_outline));
+        scene.push_back(draw_clipped({ { bounds.location.x, body_y }, { content_width, body_height } }, std::move(body)));
     }
+
+    draw(scene, skin.scrollbar_track, state, { { content_right, body_y }, { metrics.scrollbar_width, body_height } });
+    draw(scene, skin.scrollbar_thumb, state, scrollbar_thumb());
+    draw(scene, skin.overlay, state, bounds);
     return scene;
 }
 
